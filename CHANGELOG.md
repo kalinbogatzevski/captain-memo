@@ -8,6 +8,9 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Work-board overrides omit holders whose processes have exited once the grace period has passed.
+
 ## [1.0.0] — 2026-12-18
 
 The first stable release. Before giving it that number we audited the whole system, from who can reach the worker to
