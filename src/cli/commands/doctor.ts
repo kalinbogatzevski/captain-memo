@@ -31,6 +31,7 @@ import { VERSION } from '../../shared/version.ts';
 import { decideWorkerDrift, pickUpgradeTarget, parseRemoteCandidates } from '../../shared/version-drift.ts';
 import { compareSemver } from '../../shared/self-update.ts';
 import { describeSessionOf, normalizePath, readLivePluginPins, readPluginManifest } from '../../shared/plugin-cache.ts';
+import { claudeSessionsDirs } from '../../shared/claude-accounts.ts';
 import { CODEX_TOOL_NAMES, codexApprovalState, codexConfigPath, codexHomeDir, geminiHooksToggleRejected } from '../cross-ai.ts';
 import { WINDOWS_SHIM_FIX, windowsCliShimPath, windowsShimState } from '../../shared/windows-shim.ts';
 import { WORKER_TOKEN_PATH, readWorkerToken, workerAuthHeaders, type TokenlessRow } from '../../shared/worker-auth.ts';
@@ -1226,7 +1227,8 @@ function checkStalePluginRoots(): void {
   const list = [...behind.entries()].map(([v, n]) => `${n}× v${v}`).join(', ');
   const byEntrypoint = new Map<string, string[]>();
   for (const pid of stalePids) {
-    const sess = describeSessionOf(pid);
+    let sess: ReturnType<typeof describeSessionOf> = null;
+    for (const dir of claudeSessionsDirs()) if ((sess = describeSessionOf(pid, dir))) break;   // its account's registry
     if (!sess) continue;
     (byEntrypoint.get(sess.entrypoint) ?? byEntrypoint.set(sess.entrypoint, []).get(sess.entrypoint)!).push(sess.name);
   }

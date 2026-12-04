@@ -7,7 +7,7 @@
 
 import { test, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, appendFileSync, utimesSync, readFileSync } from 'fs';
-import { tmpdir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import {
   readNativeSessionUsage,
@@ -736,6 +736,34 @@ test('liveSessionIds ignores a stale file whose process is gone', async () => {
     expect(ids.has('init-not-a-session')).toBe(false);
   } finally {
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+  }
+});
+
+test('every Claude account is read: transcripts under each account\'s projects/, live sessions in each account\'s sessions/', async () => {
+  // A second login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` keeps both in its own dir; the worker runs without
+  // that variable. A fresh own dir keys a fresh account-dirs cache; the second account sits in the (scratch) home.
+  const { liveSessionIds } = await import('../../src/worker/native-session-usage.ts');
+  const own = join(root, 'own');
+  const second = join(homedir(), '.claude-nsu-b');
+  const SID2 = '9a1f0c2e-1111-4222-8333-444455556666';
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CAPTAIN_MEMO_TRANSCRIPTS_DIR;
+  process.env.CLAUDE_CONFIG_DIR = own;
+  try {
+    mkdirSync(join(own, 'projects', '-w'), { recursive: true });
+    writeFileSync(join(own, 'projects', '-w', `${SID}.jsonl`), msg(10, 1));
+    mkdirSync(join(second, 'projects', '-w'), { recursive: true });
+    mkdirSync(join(second, 'sessions'), { recursive: true });
+    writeFileSync(join(second, '.claude.json'), '{}');
+    writeFileSync(join(second, 'projects', '-w', `${SID2}.jsonl`), msg(20, 2));
+    writeFileSync(join(second, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: SID2 }));
+    const got = await readNativeSessionUsage();
+    expect(got.map((s) => [s.session_id, s.input_tokens]).sort()).toEqual([[SID, 10], [SID2, 20]].sort());
+    expect(liveSessionIds().has(SID2)).toBe(true);
+  } finally {
+    process.env.CAPTAIN_MEMO_TRANSCRIPTS_DIR = root;
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    rmSync(second, { recursive: true, force: true });
   }
 });
 

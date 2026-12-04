@@ -23,11 +23,12 @@
 // whole transcripts on a ~10s cadence is what this exists to avoid.
 
 import { stat, open, readFile } from 'fs/promises';
-import { readdirSync, readFileSync, writeFileSync, renameSync, mkdirSync, statSync } from 'fs';
+import { readdirSync, readFileSync, writeFileSync, renameSync, mkdirSync, statSync, realpathSync } from 'fs';
 import type { Dirent } from 'fs';
 import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { DATA_DIR } from '../shared/paths.ts';
+import { claudeAccountDirs, claudeSessionsDirs } from '../shared/claude-accounts.ts';
 
 /** Provider-reported usage for one native session, summed over its transcript. */
 export interface NativeSessionUsage {
@@ -432,6 +433,22 @@ export function transcriptsRoot(): string {
   return process.env.CAPTAIN_MEMO_TRANSCRIPTS_DIR ?? join(homedir(), '.claude', 'projects');
 }
 
+/** Every root the scans read: the override alone when set (tests point it at a fixture), else projects/ of every Claude
+ *  account on this host, own account first: a second login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` writes its
+ *  transcripts under ~/.claude-b/projects, and its spend and sessions were not reported. Deduplicated by real path, so a
+ *  symlinked projects/ is never counted twice. transcriptsRoot() stays the state file's key: ACC is keyed by absolute
+ *  path, so the other roots' entries persist under it, and a new key would discard the state and re-scan cold. */
+export function transcriptsRoots(): string[] {
+  const override = process.env.CAPTAIN_MEMO_TRANSCRIPTS_DIR;
+  if (override !== undefined) return [override];
+  const seen = new Set<string>();
+  return claudeAccountDirs().map((a) => join(a.dir, 'projects')).filter((root) => {
+    let real = root;
+    try { real = realpathSync(root); } catch { /* absent: the walk skips it */ }
+    return !seen.has(real) && !!seen.add(real);
+  });
+}
+
 /** A session id looks like a UUID. Enforced because the recall audit also carries
  *  hand-written ids from local testing ('test', 'demo-1'); reporting those to a
  *  cockpit as live sessions would invent sessions that never existed. */
@@ -614,17 +631,18 @@ async function workflowNames(subagentsDir: string, sessionId: string): Promise<M
   // stay filed under the project the session belongs to: one session id, two directories.
   // Observed live — both of this session's own workflows landed that way and showed as bare
   // wf_ ids. Only reached when the local directory did not already answer.
-  try {
-    const root = transcriptsRoot();
-    const projects = readdirSync(root, { withFileTypes: true });
-    for (const p of projects) {
-      if (!p.isDirectory()) continue;
-      const alt = join(root, p.name, sessionId, 'workflows', 'scripts');
-      if (alt === join(dirname(subagentsDir), 'workflows', 'scripts')) continue;
-      await collect(alt);
+  for (const root of transcriptsRoots()) {
+    try {
+      const projects = readdirSync(root, { withFileTypes: true });
+      for (const p of projects) {
+        if (!p.isDirectory()) continue;
+        const alt = join(root, p.name, sessionId, 'workflows', 'scripts');
+        if (alt === join(dirname(subagentsDir), 'workflows', 'scripts')) continue;
+        await collect(alt);
+      }
+    } catch {
+      /* unreadable projects root — keep whatever the local directory gave us */
     }
-  } catch {
-    /* unreadable projects root — keep whatever the local directory gave us */
   }
   WF_NAMES.set(sessionId, out);
   return out;
@@ -666,12 +684,14 @@ const TEAM_LEAD = new Map<string, string | undefined>();
 function teamLeadSession(teamName: string): string | undefined {
   if (TEAM_LEAD.has(teamName)) return TEAM_LEAD.get(teamName);
   let lead: string | undefined;
-  try {
-    const base = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-    const cfg = JSON.parse(readFileSync(join(base, 'teams', teamName, 'config.json'), 'utf8')) as { leadSessionId?: unknown };
-    if (typeof cfg.leadSessionId === 'string' && cfg.leadSessionId) lead = cfg.leadSessionId;
-  } catch {
-    /* no config for this team — report no lead rather than inventing one */
+  // The team's config sits in the config dir of the account its lead ran under: the first account that has it.
+  for (const { dir } of claudeAccountDirs()) {
+    try {
+      const cfg = JSON.parse(readFileSync(join(dir, 'teams', teamName, 'config.json'), 'utf8')) as { leadSessionId?: unknown };
+      if (typeof cfg.leadSessionId === 'string' && cfg.leadSessionId) { lead = cfg.leadSessionId; break; }
+    } catch {
+      /* no config for this team here — report no lead rather than inventing one */
+    }
   }
   TEAM_LEAD.set(teamName, lead);
   return lead;
@@ -790,15 +810,15 @@ export async function readNativeSessionUsage(
   opts?: { includeFinished?: boolean },
 ): Promise<NativeSessionUsage[]> {
   loadNativeUsageState(now);
-  const root = transcriptsRoot();
-  let projectDirs: string[];
-  try {
-    projectDirs = readdirSync(root, { withFileTypes: true })
-      .filter(d => d.isDirectory())
-      .map(d => join(root, d.name));
-  } catch {
-    return [];   // no transcripts dir ⇒ no native sessions to report
-  }
+  const projectDirs = transcriptsRoots().flatMap((root) => {
+    try {
+      return readdirSync(root, { withFileTypes: true })
+        .filter(d => d.isDirectory())
+        .map(d => join(root, d.name));
+    } catch {
+      return [];   // no transcripts dir ⇒ no native sessions to report from it
+    }
+  });
 
   const out: NativeSessionUsage[] = [];
 
@@ -1004,19 +1024,22 @@ const MAX_REPORTED_SESSIONS = 40;
  *  covers sessions that are not in a terminal multiplexer at all.
  */
 export function liveSessionIds(): Set<string> {
-  const base = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
   const out = new Set<string>();
-  let names: string[];
-  try { names = readdirSync(join(base, 'sessions')); } catch { return out; }
-  for (const n of names) {
-    if (!n.endsWith('.json')) continue;
-    const pid = Number(n.slice(0, -'.json'.length));
-    if (!Number.isInteger(pid) || pid <= 1) continue;
-    try { process.kill(pid, 0); } catch { continue; }   // stale file, process gone
-    try {
-      const d = JSON.parse(readFileSync(join(base, 'sessions', n), 'utf8')) as { sessionId?: unknown };
-      if (typeof d.sessionId === 'string' && d.sessionId) out.add(d.sessionId);
-    } catch { /* unreadable or malformed — skip, never throw */ }
+  // Every Claude account's registry, as the scan reads every account's transcripts: a live session of a second login
+  // must not age out of the board while its terminal is open.
+  for (const dir of claudeSessionsDirs()) {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const n of names) {
+      if (!n.endsWith('.json')) continue;
+      const pid = Number(n.slice(0, -'.json'.length));
+      if (!Number.isInteger(pid) || pid <= 1) continue;
+      try { process.kill(pid, 0); } catch { continue; }   // stale file, process gone
+      try {
+        const d = JSON.parse(readFileSync(join(dir, n), 'utf8')) as { sessionId?: unknown };
+        if (typeof d.sessionId === 'string' && d.sessionId) out.add(d.sessionId);
+      } catch { /* unreadable or malformed — skip, never throw */ }
+    }
   }
   return out;
 }
