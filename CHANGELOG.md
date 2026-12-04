@@ -7,6 +7,17 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.59.0] — 2026-12-05
+
+### Added
+
+- **Every Claude account on the host is read.** A second login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` keeps its sessions and transcripts in its own folder, and the worker (which runs without that variable) read `~/.claude` only, so that account's native-session spend, live sessions and team leads were missing. Now `~/.claude` and each `~/.claude-<name>` holding `.credentials.json` or `.claude.json` are read (a `settings.json` alone does not count, so another tool's folder such as `~/.claude-mem` is never read). A symlinked account is read once. `CAPTAIN_MEMO_TRANSCRIPTS_DIR` still names a single root.
+- **`captain-memo doctor` finds a plugin-cache pin held by a session of any account.**
+
+### Fixed
+
+- **The plugin-cache refresh no longer finds `claude` through a relative PATH entry on Windows** (`.\claude.exe`, resolved against the opened project's folder); relative entries are dropped and a relative result refused.
+
 ## [0.58.12] — 2026-11-23
 
 ### Added

@@ -1415,7 +1415,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.58.12",
+    version: "0.59.0",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder. Replaces claude-mem.",
     type: "module",
     private: true,
@@ -2006,7 +2006,7 @@ var init_plugin_cache = __esm(() => {
 import { spawnSync as spawnSync4 } from "child_process";
 import { existsSync as existsSync9, mkdirSync as mkdirSync9, readFileSync as readFileSync12, readdirSync as readdirSync4, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
 import { homedir as homedir8 } from "os";
-import { join as join14 } from "path";
+import { join as join14, delimiter, isAbsolute as isAbsolute3 } from "path";
 function marketplacePointsAtCheckout(repoRoot, home = homedir8()) {
   return marketplaceState(repoRoot, home) === "ours";
 }
@@ -2024,8 +2024,9 @@ function marketplaceState(repoRoot, home = homedir8()) {
   }
 }
 function findClaudeBinary(home = homedir8()) {
-  const onPath = Bun.which("claude", { cwd: home });
-  if (onPath)
+  const path = (process.env.PATH ?? "").split(delimiter).filter((d) => d && isAbsolute3(d)).join(delimiter);
+  const onPath = path ? Bun.which("claude", { PATH: path, cwd: home }) : null;
+  if (onPath && isAbsolute3(onPath))
     return onPath;
   const exe = process.platform === "win32" ? "claude.exe" : "claude";
   for (const p of [join14(home, ".local", "bin", exe), join14(home, ".claude", "local", exe), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
