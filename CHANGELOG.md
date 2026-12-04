@@ -7,6 +7,12 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.59.1] — 2026-12-05
+
+### Security
+
+- **`cross-spawn` pinned to 7.1.1 or later** (pulled in by `@modelcontextprotocol/sdk`): 7.0.6 carried three Windows advisories, command injection when spawning batch files (GHSA-ghv9-86vm-4v8m, critical), argument injection via backslashes before a double quote (GHSA-m6qr-m48x-3xhh) and command injection for a command that is not a plain program name or path (GHSA-w3gc-668g-rf8f). `bun audit` is clean again.
+
 ## [0.59.0] — 2026-12-05
 
 ### Added
