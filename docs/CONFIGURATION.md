@@ -170,7 +170,7 @@ one recall re-floats it. Rows that were ever drilled into, or explicitly anchore
 | `CAPTAIN_MEMO_CONFIG_DIR` | `~/.config/captain-memo` | Where `worker.env` is read from. |
 | `CAPTAIN_MEMO_PROJECT_ID` | `default` | Namespaces the corpus. |
 | `CAPTAIN_MEMO_REMEMBER_DIR` | `~/.claude/memory` | Where curated memories are written. |
-| `CAPTAIN_MEMO_TRANSCRIPTS_DIR` | `~/.claude/projects` | Where native session transcripts are read. |
+| `CAPTAIN_MEMO_TRANSCRIPTS_DIR` | every account's `projects/` | Where native session transcripts are read. Unset, the worker reads `projects/` of `~/.claude` and of each `~/.claude-<name>` holding `.credentials.json` or `.claude.json` (a second login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude`). Set, that one folder alone. |
 | `CAPTAIN_MEMO_CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | Where a cwd-bearing `remember` writes per-project memory files. Same shape as `CAPTAIN_MEMO_CONFIG_DIR`: the test suite sets it to stay out of the real corpus; production never needs it. |
 | `CAPTAIN_MEMO_WATCH_MEMORY` | unset | Glob of markdown files to index as the memory channel. |
 | `CAPTAIN_MEMO_WATCH_SKILLS` | `auto` | Skill globs to index. Missing auto-discovers installed AI skills; explicitly empty opts out. |
@@ -535,6 +535,15 @@ worker. `captain-memo dedup --undo` and `captain-memo supersede undo` reverse th
 | `CAPTAIN_MEMO_WORKNOTE_SEMANTIC` | ON | Semantic overlap detection between work claims. |
 | `CAPTAIN_MEMO_WORKNOTE_SEMANTIC_THRESHOLD` | `0.80` | Similarity above which two claims are treated as colliding. |
 | `CAPTAIN_MEMO_WORKNOTE_STALE_MS` | `600000` (floor `60000`) | Silence after which a claim reads as stale. A stale claim only warns; a live one blocks (see `CAPTAIN_MEMO_WORKBOARD_ENFORCE`). |
+
+### Claude accounts
+
+Read by `captain-memo accounts pick` from the environment of the shell that runs it (not from `worker.env`). See [USAGE.md](USAGE.md#several-claude-accounts) for the rule.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT` | `15` | Weekly share kept back for your own use: score = (100 − reserve − weekly used %) / hours to the weekly reset. |
+| `CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT` | `5` | Points added to an account's used % (5-hour and weekly) when its `rate-limits.json` is older than 30 minutes. |
 
 ### Diagnostics and development
 

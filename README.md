@@ -511,6 +511,7 @@ captain-memo observation list    # recent captured observations
 captain-memo observation flush   # force-drain the queue
 captain-memo config show         # effective config (secrets masked)
 captain-memo doctor              # component health probe
+captain-memo accounts pick       # which Claude account a new session should run under (exit 3 = none has room)
 captain-memo maintenance         # reclaim what nothing needs: spent queue rows, orphaned vectors, zero vectors to re-embed, memory documents that are not markdown, superseded plugin-cache trees (dry-run; --apply)
 captain-memo queue retry         # release observations dead-lettered while no summarizer worked, back to pending (dry-run; --apply, --limit N)
 captain-memo install             # interactive install wizard
@@ -523,6 +524,8 @@ captain-memo migrate-from-claude-mem   # one-time migration (--dry-run for previ
 ```
 
 `status` and `stats` accept `--json` for machine-readable output — handy for statuslines, dashboards, monitoring probes. `captain-memo watch` is a deprecated alias for `top`. `captain-memo help` lists the main commands, including some not shown here. If `captain-memo remember` prints `Memory write UNCONFIRMED`, the write most likely landed: do not retry, wait a few seconds and search for it. `reindex`, `consolidate` and `promote` can likewise report a call as unconfirmed (exit 2) when the threaded worker (`CAPTAIN_MEMO_WORKER_THREADED=1`, off by default) stops waiting while the work carries on: do not retry, check the status the message names.
+
+**Several Claude accounts on one machine.** A second Claude login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` keeps its sessions and transcripts in its own folder. Captain Memo reads `~/.claude` and every `~/.claude-<name>` that holds `.credentials.json` or `.claude.json` (a folder with only a `settings.json` is not counted), so native-session spend, live sessions, team leads, and the sessions that `doctor`'s `live plugin version` check names cover every account. `captain-memo accounts pick` says which logged-in account a new session should run under: the one with the most weekly room left per hour until its weekly reset, 15% kept back for you. Score = (100 − 15 − weekly used %) / hours to the weekly reset (at least 1 h); an account whose 5-hour window is above 90% is skipped; figures older than 30 minutes count as 5 points more used; an account with no figures never beats one with room; a tie goes to your own account (`CLAUDE_CONFIG_DIR` when it names `~/.claude` or a `~/.claude-<name>` folder, else `~/.claude`). It prints the account folder on stdout and one reason per account on stderr, and exits 3 when no account has room (or none is logged in): start nothing then. Start the session as `CLAUDE_CONFIG_DIR=<that folder> claude`, except for `~/.claude`: leave the variable unset for that one. It needs no worker. The figures come from `rate-limits.json` in each account folder, written by the example status line in [extras/statusline](extras/statusline/README.md); without it every account is unknown and the pick is your own account, provided it is logged in. When more than one account is logged in, Claude Code, Codex and Gemini sessions are told at start to run it before starting another Claude session (not on Windows).
 
 ### Interactive `top` (v0.1.16)
 
@@ -550,7 +553,7 @@ see the data updating. Piped (non-TTY) stdout falls back to a single static
 
 ## Recipes
 
-- **[Statusline integration](docs/statusline-integration.md)** — surface worker health, observation count, disk usage, and indexing progress in your Claude Code status bar. Cached for sub-millisecond reads; uses the `--json` output from `stats` / `status`.
+- **[Statusline integration](docs/statusline-integration.md)** — surface worker health, observation count, disk usage, and indexing progress in your Claude Code status bar. Cached for sub-millisecond reads; uses the `--json` output from `stats` / `status`. For a whole status line that also feeds `captain-memo accounts pick`, see [extras/statusline](extras/statusline/README.md).
 
 ### Token-savings badges
 

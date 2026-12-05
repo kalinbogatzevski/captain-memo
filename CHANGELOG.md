@@ -7,6 +7,10 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+### Added
+
+- **`extras/statusline`: an example Claude Code status line that writes each account's `rate-limits.json`**, the file `captain-memo accounts pick` reads. Without it every account reads as unknown and the pick is the own account, if it is logged in. Copy it by hand; nothing installs it.
+
 ## [0.60.0] — 2026-12-05
 
 ### Added

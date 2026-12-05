@@ -43,9 +43,18 @@ captain-memo skill list                 # browse synchronized virtual skills
 captain-memo skill list --source codex  # filter by source AI (--json is available)
 captain-memo capability list            # installed plugin/extension capabilities
 captain-memo capability recommend "generate an image"
+captain-memo accounts pick              # which Claude account a new session should run under
 ```
 
 With the threaded worker (`CAPTAIN_MEMO_WORKER_THREADED=1`, off by default), a `reindex`, `consolidate` or `promote` call that the worker stops waiting for is reported as unconfirmed and exits 2, not as failed: the work carries on, so do not retry it; check the status the message names. `remember` prints `Memory write UNCONFIRMED` for the same reason.
+
+### Several Claude accounts
+
+A second Claude login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` keeps its sessions and transcripts in `~/.claude-b`. The worker reads `~/.claude` and each `~/.claude-<name>` holding `.credentials.json` or `.claude.json`, so native-session spend and live sessions include every account (`CAPTAIN_MEMO_TRANSCRIPTS_DIR`, when set, names the one transcript folder read instead).
+
+`captain-memo accounts pick` prints the logged-in account folder a new session should run under, one reason per account on stderr. Score = (100 − reserve − weekly used %) / hours to the weekly reset (at least 1 h), reserve 15 by default; a 5-hour window above 90% is skipped; figures older than 30 minutes count as 5 points more used; an account with no figures never beats one with room; a tie goes to your own account (`CLAUDE_CONFIG_DIR` when it names `~/.claude` or a `~/.claude-<name>` folder, else `~/.claude`). Exit 0 = a folder is printed; exit 3 = no account has room, or none is logged in: start nothing; exit 2 = bad arguments. Start the session as `CLAUDE_CONFIG_DIR=<that folder> claude`, leaving the variable unset for `~/.claude`. No worker is needed. Set `CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT` and `CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT` in the shell that runs it ([CONFIGURATION.md](CONFIGURATION.md#claude-accounts)).
+
+The figures are read from `rate-limits.json` in each account folder, which the example status line in [extras/statusline](../extras/statusline/README.md) writes, at most once a minute, while a session of that account is rendering it. Configure it in every account's `settings.json`. Without the file an account reads as unknown, and with no account known to have room the pick is your own account if it is logged in.
 
 ## Upkeep — disk and staleness
 
@@ -127,7 +136,7 @@ A live claim blocks. Another Claude Code, Codex or Gemini session's edit or uplo
 
 ### Session-start working rules
 
-Claude Code, Codex and Gemini sessions are sent a fixed set of working rules (under 3 KB) at session start, and again after `/compact` in Claude Code and Codex. The work-board steps come first, then seven rules: search memory before acting, never guess, committed is not deployed, ask when intent is unclear, `idea:` / `todo:` is homework, build the whole change first and run test suites only when the user asks (then once, never between steps, beside the database host and never over a WAN), and run independent work in parallel. They are always on in this release. Other AI tools get the work-board part through the captain-memo skill, when the model loads it.
+Claude Code, Codex and Gemini sessions are sent a fixed set of working rules (under 3 KB) at session start, and again after `/compact` in Claude Code and Codex. The work-board steps come first, then seven rules: search memory before acting, never guess, committed is not deployed, ask when intent is unclear, `idea:` / `todo:` is homework, build the whole change first and run test suites only when the user asks (then once, never between steps, beside the database host and never over a WAN), and run independent work in parallel. They are always on in this release. When more than one Claude account is logged in on the machine (not on Windows), a short note follows: run `captain-memo accounts pick` before starting another Claude session there. Other AI tools get the work-board part through the captain-memo skill, when the model loads it.
 
 ### Homework
 
