@@ -5,7 +5,7 @@
 // native_session_open or a homework job starts a session without a named account.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { CLAUDE_ACCOUNT_RE, claudeAccounts } from './claude-accounts.ts';
 
 /** What the readers here need from the host: the federation line's AiProbeEnv satisfies it. */
@@ -31,8 +31,9 @@ const str = (v: unknown): v is string => typeof v === 'string' && v.trim().lengt
 
 /** One rate-limit window as Claude Code hands it to the status line: used percent, reset as epoch seconds. */
 export interface ClaudeUsageWindow { used_pct: number; resets_at: number }
-/** An account's last rate-limit figures, written by the status line (extras/statusline) into
- *  ~/<account>/rate-limits.json, at most once a minute, whenever a session of that account renders it.
+/** An account's last rate-limit figures in ~/<account>/rate-limits.json. Nothing in Captain Memo writes that file except the
+ *  example status line extras/statusline/statusline-command.sh, and only where it is the statusLine of that account's own
+ *  settings.json: at most once a minute, while a session of that account draws it.
  *  Passed through as written: read_at says how old it is, and a resets_at in the past means that window has reset since.
  *  null = no file or not this shape. */
 export interface ClaudeAccountUsage { five_hour: ClaudeUsageWindow | null; seven_day: ClaudeUsageWindow | null; read_at: number }
@@ -49,6 +50,40 @@ export function claudeAccountUsage(env: Pick<ClaudeAccountEnv, 'home' | 'readFil
   const five = usageWindow(j!.five_hour); const seven = usageWindow(j!.seven_day);
   return five || seven ? { five_hour: five, seven_day: seven, read_at: readAt } : null;
 }
+
+/** Why an account has no figures: no rate-limits.json at all, or one that is unreadable or not this shape. */
+export type UsageGap = 'missing' | 'invalid';
+/** One account's figures as the pick reads them; gap only when usage is null. */
+export interface AccountFigures { account: string; usage: ClaudeAccountUsage | null; gap?: UsageGap }
+export function accountFigures(env: Pick<ClaudeAccountEnv, 'home' | 'readFile' | 'exists'>, account: string): AccountFigures {
+  const usage = claudeAccountUsage(env, account);
+  return usage ? { account, usage } : { account, usage, gap: env.exists(join(env.home, account, 'rate-limits.json')) ? 'invalid' : 'missing' };
+}
+
+/** Where the bundled status line is on disk, or null: a checkout (src/shared) and a directory-marketplace plugin (plugin/dist)
+ *  both sit two levels below the repo root; a plugin-cache install ships no extras/. */
+export function statusLineScript(base: string = import.meta.dir, exists: (p: string) => boolean = existsSync): string | null {
+  const p = resolve(base, '..', '..', 'extras', 'statusline', 'statusline-command.sh');
+  return exists(p) ? p : null;
+}
+export const STATUS_LINE_URL = 'https://github.com/kalinbogatzevski/captain-memo/tree/master/extras/statusline';
+
+/** The one setup hint every surface shows when an account has no usage figures (accounts pick, doctor, native_session_open's
+ *  no_account_room, fleet_ai_available's claude_account_pick). Lines joined by \n; script = statusLineScript(). */
+export function statusLineHint(accounts: readonly string[], script: string | null = statusLineScript()): string {
+  const settings = accounts.map((a) => `~/${a}/settings.json`).join(' and ');
+  const path = script?.replaceAll('\\', '/');
+  const cmd = path ? `bash ${/\s/.test(path) ? `'${path}'` : path}` : 'bash <where you saved it>';
+  return [
+    `hint: no usage figures for ${accounts.join(', ')}. Only the bundled status line writes them (<account dir>/rate-limits.json), at most once a minute and only while a session of that account is open; it needs bash and jq.`,
+    `  Script: ${path ?? `download statusline-command.sh from ${STATUS_LINE_URL}`}`,
+    `  Set it in ${settings} (each account reads only its own settings.json): "statusLine": { "type": "command", "command": ${JSON.stringify(cmd)} }`,
+    `  Check: open a session of ${accounts.length > 1 ? 'each of those accounts' : 'that account'} and send one prompt, then cat ${accounts.map((a) => `~/${a}/rate-limits.json`).join(' ')} (or run captain-memo doctor).`,
+  ].join('\n');
+}
+
+/** Seconds as 2h05m. */
+export const ageText = (s: number): string => `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 
 export type ClaudeLoginState = 'usable' | 'expired' | 'signed_out' | 'unreadable';
 /** The login state of one .credentials.json: claudeAiOauth.{accessToken, expiresAt (ms), refreshToken}. A past expiresAt with a
@@ -85,11 +120,15 @@ export interface AccountJudgement { state: 'room' | 'full' | 'unknown'; score: n
 /** One account: score = (100 - reserve - weekly used) / max(1, hours to the weekly reset). A reset in the past = used 0 (the
  *  weekly one rolls on by whole weeks). No five_hour = unknown there (Ultra plans have none), neither 0 nor a skip. No weekly
  *  figure = unknown overall. */
-export function judgeAccount(usage: ClaudeAccountUsage | null, nowS: number, o: AccountPickOptions): AccountJudgement {
-  if (!usage) return { state: 'unknown', score: null, reason: 'unknown: no usage figures (no rate-limits.json, or unreadable)' };
+export function judgeAccount(usage: ClaudeAccountUsage | null, nowS: number, o: AccountPickOptions, gap?: { account: string; gap?: UsageGap }): AccountJudgement {
+  if (!usage) {
+    const file = `~/${gap?.account}/rate-limits.json`;
+    const why = gap?.gap === 'missing' ? `no file at ${file}` : gap?.gap === 'invalid' ? `${file} is unreadable or holds no usage figures` : 'no usage figures';
+    return { state: 'unknown', score: null, reason: `unknown: ${why}` };
+  }
   const age = nowS - usage.read_at;
   const extra = age > ACCOUNT_STALE_S ? o.margin : 0;
-  const note = extra ? `, stale ${Math.floor(age / 3600)}h${String(Math.floor((age % 3600) / 60)).padStart(2, '0')}m (+${o.margin} margin)` : '';
+  const note = extra ? `, figures ${ageText(age)} old (+${o.margin} margin)` : '';
   let fiveTxt = '5h unknown';
   if (usage.five_hour) {
     const used = usage.five_hour.resets_at <= nowS ? 0 : usage.five_hour.used_pct + extra;
@@ -106,12 +145,13 @@ export function judgeAccount(usage: ClaudeAccountUsage | null, nowS: number, o: 
   return { state, score, reason: `${state === 'room' ? 'room' : 'no room'}: week ${used}%, resets in ${hours.toFixed(1)}h, ${fiveTxt}, score ${score.toFixed(3)}${note}` };
 }
 
-export interface AccountPick { account: string | null; reasons: string[] }
+/** hint: statusLineHint() when an account has no usage figures (set by pickFromHost). */
+export interface AccountPick { account: string | null; reasons: string[]; hint?: string }
 
 /** The highest score with room wins (tie: own). An unknown account never beats a known one with room; with no known room the
  *  own account is used when it is unknown. Otherwise null: start nothing and say why. */
-export function pickClaudeAccount(cands: ReadonlyArray<{ account: string; usage: ClaudeAccountUsage | null }>, own: string, nowS: number, o: AccountPickOptions): AccountPick {
-  const seen = cands.map((c) => ({ account: c.account, ...judgeAccount(c.usage, nowS, o) }));
+export function pickClaudeAccount(cands: ReadonlyArray<AccountFigures>, own: string, nowS: number, o: AccountPickOptions): AccountPick {
+  const seen = cands.map((c) => ({ account: c.account, ...judgeAccount(c.usage, nowS, o, c) }));
   const reasons = seen.map((s) => `${s.account}: ${s.reason}`);
   const room = seen.filter((s) => s.state === 'room');
   if (room.length) {
@@ -134,8 +174,10 @@ export function pickableClaudeAccounts(env: ClaudeAccountEnv, homeEntries: reado
 
 /** Every logged-in account of this host, judged. */
 export function pickFromHost(env: ClaudeAccountEnv, homeEntries: readonly string[], own: string, nowMs: number, platform: string = process.platform): AccountPick {
-  const accounts = pickableClaudeAccounts(env, homeEntries, nowMs, platform);
-  return pickClaudeAccount(accounts.map((account) => ({ account, usage: claudeAccountUsage(env, account) })), own, Math.floor(nowMs / 1000), accountPickOptions(env.env));
+  const cands = pickableClaudeAccounts(env, homeEntries, nowMs, platform).map((a) => accountFigures(env, a));
+  const pick = pickClaudeAccount(cands, own, Math.floor(nowMs / 1000), accountPickOptions(env.env));
+  const blind = cands.filter((c) => !c.usage).map((c) => c.account);
+  return blind.length ? { ...pick, hint: statusLineHint(blind) } : pick;
 }
 
 /** The pick for a session the captain starts without a named account, or null when there is nothing to choose: one account or
@@ -151,10 +193,12 @@ export function claudeAccountsNote(env: ClaudeAccountEnv, homeEntries: readonly 
   if (platform === 'win32') return '';
   const accounts = pickableClaudeAccounts(env, homeEntries, nowMs, platform);
   if (accounts.length < 2) return '';
+  const blind = accounts.filter((a) => !claudeAccountUsage(env, a));
   return [
     `## Claude accounts on this machine: ${accounts.join(', ')}`,
     '- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner) and its reasons; exit 3 = no account has room, start nothing and say so.',
     '- Start it as `CLAUDE_CONFIG_DIR=<that dir> claude ...`, except ~/.claude: leave CLAUDE_CONFIG_DIR unset for that one.',
     ...(starts ? ['- `native_session_open` and homework jobs pick by themselves when you name no `claude_account`; a homework job waits while no account has room.'] : []),
+    ...(blind.length ? [`- No usage figures for ${blind.join(', ')} (the pick calls that unknown): only the bundled status line writes them, set as the statusLine in that account's own settings.json; \`captain-memo accounts pick\` prints how.`] : []),
   ].join('\n');
 }

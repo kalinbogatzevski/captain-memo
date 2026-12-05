@@ -538,7 +538,7 @@ worker. `captain-memo dedup --undo` and `captain-memo supersede undo` reverse th
 
 ### Claude accounts
 
-Read by `captain-memo accounts pick` from the environment of the shell that runs it (not from `worker.env`). See [USAGE.md](USAGE.md#several-claude-accounts) for the rule.
+Read by `captain-memo accounts pick` from the environment of the shell that runs it (not from `worker.env`). See [USAGE.md](USAGE.md#several-claude-accounts) for the rule. The pick also needs each account's usage figures, which only the example status line writes: set it in every account's `settings.json` ([setup](../extras/statusline/README.md#setup)).
 
 | Setting | Default | Notes |
 |---|---|---|

@@ -68,7 +68,7 @@ Commands:
   install      Interactive wizard — installs everything (embedder, worker, plugin)
   connect      Wire other AI tools to the shared worker: ${ADAPTERS.map((a) => a.id).join(', ')} (--list)
   uninstall    Clean removal of everything (--purge for data too)
-  accounts     pick — the Claude account a new session should run under (most room until its weekly reset; exit 3 = none)
+  accounts     pick — the Claude account a new session should run under (most room until its weekly reset, from the usage figures the bundled status line writes; exit 3 = none)
   doctor       Health probe across embedder / worker / plugin
   restart      Restart the local worker (reload config / recover). --force to hard-stop
   install-hooks Register hooks manually (advanced — \`install\` does this for you)

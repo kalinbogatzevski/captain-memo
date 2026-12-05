@@ -1415,7 +1415,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.60.0",
+    version: "0.61.0",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder. Replaces claude-mem.",
     type: "module",
     private: true,
@@ -2424,7 +2424,7 @@ var LOCAL_ARTICLES = [
 // src/shared/claude-account-pick.ts
 import { existsSync as existsSync7, readdirSync as readdirSync3, readFileSync as readFileSync10 } from "fs";
 import { homedir as homedir6 } from "os";
-import { join as join13 } from "path";
+import { join as join13, resolve as resolve6 } from "path";
 
 // src/shared/claude-accounts.ts
 import { basename as basename2, join as join12, resolve as resolve5 } from "path";
@@ -2452,6 +2452,27 @@ function hostClaudeAccountEnv(home = homedir6()) {
 }
 var rec = (v) => v && typeof v === "object" ? v : null;
 var str = (v) => typeof v === "string" && v.trim().length > 0;
+function usageWindow(v) {
+  const used = rec(v)?.used_pct;
+  const at = rec(v)?.resets_at;
+  return typeof used === "number" && Number.isFinite(used) && typeof at === "number" && Number.isFinite(at) ? { used_pct: used, resets_at: at } : null;
+}
+function claudeAccountUsage(env, account) {
+  if (!CLAUDE_ACCOUNT_RE.test(account))
+    return null;
+  let j = null;
+  try {
+    j = rec(JSON.parse(env.readFile(join13(env.home, account, "rate-limits.json")) ?? "null"));
+  } catch {
+    return null;
+  }
+  const readAt = j?.read_at;
+  if (typeof readAt !== "number" || !Number.isFinite(readAt))
+    return null;
+  const five = usageWindow(j.five_hour);
+  const seven = usageWindow(j.seven_day);
+  return five || seven ? { five_hour: five, seven_day: seven, read_at: readAt } : null;
+}
 function claudeCredsFreshness(env, credsPath, nowMs) {
   const raw = env.readFile(credsPath);
   if (raw == null)
@@ -2486,11 +2507,13 @@ function claudeAccountsNote(env, homeEntries, nowMs, starts = false, platform = 
   const accounts = pickableClaudeAccounts(env, homeEntries, nowMs, platform);
   if (accounts.length < 2)
     return "";
+  const blind = accounts.filter((a) => !claudeAccountUsage(env, a));
   return [
     `## Claude accounts on this machine: ${accounts.join(", ")}`,
     "- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner) and its reasons; exit 3 = no account has room, start nothing and say so.",
     "- Start it as `CLAUDE_CONFIG_DIR=<that dir> claude ...`, except ~/.claude: leave CLAUDE_CONFIG_DIR unset for that one.",
-    ...starts ? ["- `native_session_open` and homework jobs pick by themselves when you name no `claude_account`; a homework job waits while no account has room."] : []
+    ...starts ? ["- `native_session_open` and homework jobs pick by themselves when you name no `claude_account`; a homework job waits while no account has room."] : [],
+    ...blind.length ? [`- No usage figures for ${blind.join(", ")} (the pick calls that unknown): only the bundled status line writes them, set as the statusLine in that account's own settings.json; \`captain-memo accounts pick\` prints how.`] : []
   ].join(`
 `);
 }
@@ -2923,7 +2946,7 @@ async function fetchNews(from, to) {
 init_shared2();
 
 // src/hooks/shell-writes.ts
-import { resolve as resolve6 } from "path";
+import { resolve as resolve7 } from "path";
 var MAX_SHELL_FILES = 25;
 function coarseClaimFor(cwd) {
   return `${cwd}/**`;
@@ -3124,7 +3147,7 @@ function splitSegments(command, cwd, shell = "posix") {
   for (const r of raw) {
     const cd = chdirTarget(r.seg);
     if (cd !== null) {
-      dir = cd === "" || dir === null ? null : resolve6(dir, norm(cd));
+      dir = cd === "" || dir === null ? null : resolve7(dir, norm(cd));
       continue;
     }
     out.push({ ...r, dir });
@@ -3147,7 +3170,7 @@ function scriptWrites(command, cwd) {
       const t = m[2] ?? "";
       if (NOT_A_FILE.test(t) || unresolvable(t) || t.includes("{") || notAPath(t))
         continue;
-      const abs = resolve6(cwd, t);
+      const abs = resolve7(cwd, t);
       if (!out.includes(abs))
         out.push(abs);
     }
@@ -3187,7 +3210,7 @@ function parseWrittenPaths(command, cwd, shell = "posix") {
         unresolved = true;
         continue;
       }
-      const abs = resolve6(d, norm(t));
+      const abs = resolve7(d, norm(t));
       if (seen.has(abs))
         continue;
       seen.add(abs);
@@ -3212,7 +3235,7 @@ function parseWrittenPaths(command, cwd, shell = "posix") {
 }
 
 // src/hooks/deploy-guard.ts
-import { resolve as resolve7, basename as basename3, dirname as dirname4, join as join21, relative } from "path";
+import { resolve as resolve8, basename as basename3, dirname as dirname4, join as join21, relative } from "path";
 import { createHash } from "crypto";
 import { homedir as homedir13 } from "os";
 import { existsSync as existsSync12, statSync as statSync7, readFileSync as readFileSync14, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
@@ -3417,7 +3440,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
                 unchecked++;
                 continue;
               }
-              const local = resolve7(dir, tilde(src));
+              const local = resolve8(dir, tilde(src));
               const isDirSrc = recursive && (isDir(local) || src.endsWith("/"));
               const intoDir = destTok.endsWith("/") || sources.length > 1 || dest.path === "" || name === "rsync" && isDirSrc && !src.endsWith("/");
               let path = intoDir ? dest.path === "" ? basename3(local) : `${dest.path.replace(/\/+$/, "")}/${basename3(local)}` : dest.path;
@@ -3430,7 +3453,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
               const r = remoteSpec(src);
               if (!r || !r.path || r.path.includes("*") || src.includes("$"))
                 continue;
-              const destAbs = resolve7(dir, tilde(destTok));
+              const destAbs = resolve8(dir, tilde(destTok));
               const local = destTok.endsWith("/") || destTok === "." || isDir(destAbs) ? join21(destAbs, basename3(r.path)) : destAbs;
               downloads.push({ local, userhost: r.userhost, path: r.path, sshArgs: [...sshArgs] });
             }
@@ -3466,7 +3489,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
             if (src.includes("$") || path.includes("$") || userhost.includes("$"))
               unchecked++;
             else if (src)
-              uploads.push({ local: resolve7(dir, tilde(src)), userhost, path, sshArgs });
+              uploads.push({ local: resolve8(dir, tilde(src)), userhost, path, sshArgs });
             continue;
           }
           if (up && piped) {
@@ -3477,7 +3500,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
             if (/[$*?{]/.test(src) || path.includes("$") || userhost.includes("$") || prev.dir === null)
               unchecked++;
             else
-              uploads.push({ local: resolve7(prev.dir, tilde(src)), userhost, path, sshArgs });
+              uploads.push({ local: resolve8(prev.dir, tilde(src)), userhost, path, sshArgs });
             continue;
           }
           const down = /^\s*cat\s+([^\s;|&<>'"]+)\s*$/.exec(remoteCmd);
@@ -3485,7 +3508,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
           if (down && outRedirect) {
             const tok = sub(tokenize(seg.slice(outRedirect.index + outRedirect[0].length))[0] ?? "");
             if (tok && !tok.includes("$"))
-              downloads.push({ local: resolve7(dir, tilde(tok)), userhost, path: down[1], sshArgs });
+              downloads.push({ local: resolve8(dir, tilde(tok)), userhost, path: down[1], sshArgs });
           }
         }
       }
@@ -4002,7 +4025,7 @@ function aiProcessPid(agents, start = process.ppid, root = "/proc", platform = p
 }
 
 // src/hooks/pre-tool-use.ts
-import { resolve as resolve8, dirname as dirname5 } from "path";
+import { resolve as resolve9, dirname as dirname5 } from "path";
 var HOOK_TIMEOUT_MS3 = Number(process.env.CAPTAIN_MEMO_PRE_TOOL_USE_TIMEOUT_MS ?? 1500);
 var MAX_FILES = 25;
 var HOST_EXIT_MARGIN_MS2 = 750;
@@ -4122,7 +4145,7 @@ async function main4(opts = {}) {
   const agent = opts.agent ?? "claude";
   const advisories = [];
   let deny;
-  const abs = (p) => cwd ? resolve8(cwd, p) : p;
+  const abs = (p) => cwd ? resolve9(cwd, p) : p;
   const claim = async (touched, extra = {}) => {
     try {
       const r = await publishClaim(sid, cwd, touched.filter((p) => !scratchPath(p)), { agent, ...extra, ...opts.hostTimeoutMs !== undefined ? { hostTimeoutMs: opts.hostTimeoutMs } : {} });

@@ -32,6 +32,7 @@ import { decideWorkerDrift, pickUpgradeTarget, parseRemoteCandidates } from '../
 import { compareSemver } from '../../shared/self-update.ts';
 import { describeSessionOf, normalizePath, readLivePluginPins, readPluginManifest } from '../../shared/plugin-cache.ts';
 import { claudeSessionsDirs } from '../../shared/claude-accounts.ts';
+import { accountFigures, ageText, hostClaudeAccountEnv, pickableClaudeAccounts, statusLineHint, type AccountFigures } from '../../shared/claude-account-pick.ts';
 import { CODEX_TOOL_NAMES, codexApprovalState, codexConfigPath, codexHomeDir, geminiHooksToggleRejected } from '../cross-ai.ts';
 import { WINDOWS_SHIM_FIX, windowsCliShimPath, windowsShimState } from '../../shared/windows-shim.ts';
 import { WORKER_TOKEN_PATH, readWorkerToken, workerAuthHeaders, type TokenlessRow } from '../../shared/worker-auth.ts';
@@ -900,6 +901,26 @@ function checkCodexHome(): void {
   if (check) record(check);
 }
 
+/** The `claude account usage` row: `captain-memo accounts pick` judges each
+ *  logged-in Claude account by the figures the bundled status line writes into its rate-limits.json. null with one account or
+ *  fewer (nothing to pick between). WARN names the accounts without figures, with the setup hint; PASS shows each one's age. */
+export function claudeAccountUsageVerdict(rows: readonly AccountFigures[], nowS: number, script?: string | null): Check | null {
+  if (rows.length < 2) return null;
+  const name = 'claude account usage';
+  const detail = rows.map((r) => `${r.account} ${r.usage ? `figures ${ageText(nowS - r.usage.read_at)} old` : r.gap === 'invalid' ? 'rate-limits.json unreadable' : 'no rate-limits.json'}`).join(' · ');
+  const blind = rows.filter((r) => !r.usage).map((r) => r.account);
+  if (blind.length) return { name, status: 'WARN', detail, remedy: statusLineHint(blind, script).replace(/\n/g, '\n    ') };
+  // ponytail: old figures pass: an idle account has them every day, and the pick already adds a margin to them.
+  return { name, status: 'PASS', detail };
+}
+
+function checkClaudeAccountUsage(): void {
+  const h = hostClaudeAccountEnv();
+  const now = Date.now();
+  const check = claudeAccountUsageVerdict(pickableClaudeAccounts(h.env, h.entries, now).map((a) => accountFigures(h.env, a)), Math.floor(now / 1000));
+  if (check) record(check);
+}
+
 /** The `cli shim` row: the Windows PATH shim that install wrote, judged by what it names. null = nothing to say (no shim, or not a
  *  `bun "<path>"` body). Before v0.44.0 install COPIED the checkout's bin\captain-memo.cmd, whose %~dp0 only works inside the checkout. */
 export function windowsShimCheck(shimPath: string, body: string | null, exists?: (p: string) => boolean): Check | null {
@@ -1410,6 +1431,7 @@ export async function doctorCommand(_args: string[]): Promise<number> {
   checkRemember();
   checkCodexApprovals();
   checkCodexHome();
+  checkClaudeAccountUsage();
   checkGeminiHooksToggle();
   checkPluginRegistration();
   checkPluginManifest();

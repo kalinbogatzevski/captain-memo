@@ -7,9 +7,15 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.61.0] — 2026-12-05
+
 ### Added
 
-- **`extras/statusline`: an example Claude Code status line that writes each account's `rate-limits.json`**, the file `captain-memo accounts pick` reads. Without it every account reads as unknown and the pick is the own account, if it is logged in. Copy it by hand; nothing installs it.
+- **`extras/statusline`: an example Claude Code status line that writes each account's `rate-limits.json`**, the file `captain-memo accounts pick` reads. Without it every account reads as unknown and the pick is the own account, if it is logged in. Copy it by hand; nothing installs it. Its README has a **Setup** section: `bash` and `jq`, the same `statusLine` in `~/.claude/settings.json` and in `~/.claude-b/settings.json`, the writer block to add to a status line of your own, how to check (`cat ~/.claude-b/rate-limits.json`, `captain-memo doctor`), and the messages shown until it is set up. README, USAGE, CONFIGURATION and the statusline integration page point to it.
+
+### Changed
+
+- **`captain-memo accounts pick` says why an account has no usage figures, and how to fix it.** A reason now reads `no file at ~/.claude-b/rate-limits.json`, `… is unreadable or holds no usage figures` or `figures 2h10m old`. When an account has none, it prints a setup hint after the reasons: only the bundled status line (`extras/statusline`, needs bash and jq) writes the file, it must be the `statusLine` in that account's own `settings.json`, and it writes only while a session of that account is open; the hint gives the script's path and how to check. The session-start note adds one line naming the accounts without figures, and `captain-memo doctor` gains a `claude account usage` row (only with more than one account logged in).
 
 ## [0.60.0] — 2026-12-05
 

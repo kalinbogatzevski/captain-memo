@@ -3,7 +3,7 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { judgeAccount, pickClaudeAccount, autoClaudeAccount, accountPickOptions, claudeAccountsNote, WEEK_S, type ClaudeAccountUsage } from '../../src/shared/claude-account-pick.ts';
+import { judgeAccount, pickClaudeAccount, autoClaudeAccount, accountPickOptions, claudeAccountsNote, pickFromHost, statusLineHint, statusLineScript, STATUS_LINE_URL, WEEK_S, type ClaudeAccountUsage } from '../../src/shared/claude-account-pick.ts';
 
 const now = 1_800_000_000, h = 3600;
 const O = { reserve: 15, margin: 5 };
@@ -23,12 +23,14 @@ test('judgeAccount: the pick_account.py rules', () => {
   expect(j(u([10, h])).reason).toContain('5h unknown');                  // null five_hour is no skip
   expect(j(u([82, h], null, 29 * 60)).state).toBe('room');               // fresh 82 has room
   const stale = j(u([82, h], null, 2 * h));
-  expect(stale.state).toBe('full'); expect(stale.reason).toContain('stale 2h00m');
+  expect(stale.state).toBe('full'); expect(stale.reason).toContain('figures 2h00m old (+5 margin)');
   expect(j(u([10, h], [87, h], h)).state).toBe('full');                  // the stale margin applies to the 5h skip
   expect(j(u([82, h], null, h), { reserve: 15, margin: 0 }).state).toBe('room');
   expect(j(u([90, h]), { reserve: 0, margin: 5 }).state).toBe('room');
   expect(j(u(null, [10, h])).state).toBe('unknown');                     // null seven_day is unknown
   expect(j(null).state).toBe('unknown');                                 // no file / unreadable
+  expect(judgeAccount(null, now, O, { account: '.claude-b', gap: 'missing' }).reason).toBe('unknown: no file at ~/.claude-b/rate-limits.json');
+  expect(judgeAccount(null, now, O, { account: '.claude-b', gap: 'invalid' }).reason).toBe('unknown: ~/.claude-b/rate-limits.json is unreadable or holds no usage figures');
 });
 
 test('pickClaudeAccount: score, tie to own, unknowns, none', () => {
@@ -58,4 +60,39 @@ test('autoClaudeAccount: only with two logged-in accounts, never on Windows; env
   expect(claudeAccountsNote(env, ['.claude', '.claude-b'], now * 1000, false, 'linux')).toContain('captain-memo accounts pick');
   expect(claudeAccountsNote(env, ['.claude'], now * 1000, false, 'linux')).toBe('');
   expect(accountPickOptions({ CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT: '20', CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT: 'x' })).toEqual({ reserve: 20, margin: 5 });
+});
+
+test('the status-line hint: shown when an account has no figures, the note line only then', () => {
+  const home = mkdtempSync(join(tmpdir(), 'cm-hint-'));
+  const env = { home, env: {} as Record<string, string | undefined>, exists: existsSync, readFile: (p: string) => { try { return readFileSync(p, 'utf8'); } catch { return null; } } };
+  const login = (d: string) => { mkdirSync(join(home, d), { recursive: true }); writeFileSync(join(home, d, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 't', refreshToken: 'r', expiresAt: (now + h) * 1000 } })); };
+  const figures = (d: string) => writeFileSync(join(home, d, 'rate-limits.json'), JSON.stringify({ five_hour: null, seven_day: { used_pct: 10, resets_at: now + 10 * h }, read_at: now }));
+  login('.claude'); login('.claude-b'); login('.claude-c'); figures('.claude');
+  writeFileSync(join(home, '.claude-c', 'rate-limits.json'), '{not json');
+  const all = ['.claude', '.claude-b', '.claude-c'];
+  const p = pickFromHost(env, all, '.claude', now * 1000, 'linux');
+  expect(p.reasons).toContain(`.claude-b: unknown: no file at ~/.claude-b/rate-limits.json`);
+  expect(p.reasons).toContain(`.claude-c: unknown: ~/.claude-c/rate-limits.json is unreadable or holds no usage figures`);
+  expect(p.hint).toBe(statusLineHint(['.claude-b', '.claude-c']));
+  expect(claudeAccountsNote(env, all, now * 1000, false, 'linux')).toContain('- No usage figures for .claude-b, .claude-c (the pick calls that unknown)');
+  figures('.claude-b'); figures('.claude-c');
+  expect(pickFromHost(env, all, '.claude', now * 1000, 'linux').hint).toBeUndefined();
+  expect(claudeAccountsNote(env, all, now * 1000, false, 'linux')).not.toContain('No usage figures');
+});
+
+test('statusLineHint: names each settings.json, jq, the script on disk or the URL', () => {
+  const local = statusLineHint(['.claude-b'], '/opt/cm/extras/statusline/statusline-command.sh');
+  expect(local).toContain('hint: no usage figures for .claude-b. Only the bundled status line writes them');
+  expect(local).toContain('jq');
+  expect(local).toContain('Set it in ~/.claude-b/settings.json');
+  expect(local).toContain('"statusLine": { "type": "command", "command": "bash /opt/cm/extras/statusline/statusline-command.sh" }');
+  expect(local).toContain('cat ~/.claude-b/rate-limits.json');
+  expect(statusLineHint(['.claude-b'], 'C:\\Users\\A B\\cm\\s.sh')).toContain(`"command": "bash 'C:/Users/A B/cm/s.sh'"`);
+  const remote = statusLineHint(['.claude', '.claude-b'], null);
+  expect(remote).toContain(`Script: download statusline-command.sh from ${STATUS_LINE_URL}`);
+  expect(remote).toContain('~/.claude/settings.json and ~/.claude-b/settings.json');
+  expect(remote).toContain('"bash <where you saved it>"');
+  // This checkout has the script two levels above src/shared; a plugin-cache dist does not.
+  expect(statusLineScript()).toBe(join(import.meta.dir, '..', '..', 'extras', 'statusline', 'statusline-command.sh'));
+  expect(statusLineScript('/nowhere/dist')).toBeNull();
 });

@@ -43,7 +43,7 @@ captain-memo skill list                 # browse synchronized virtual skills
 captain-memo skill list --source codex  # filter by source AI (--json is available)
 captain-memo capability list            # installed plugin/extension capabilities
 captain-memo capability recommend "generate an image"
-captain-memo accounts pick              # which Claude account a new session should run under
+captain-memo accounts pick              # which Claude account a new session should run under (needs extras/statusline set in each account; see Several Claude accounts)
 ```
 
 With the threaded worker (`CAPTAIN_MEMO_WORKER_THREADED=1`, off by default), a `reindex`, `consolidate` or `promote` call that the worker stops waiting for is reported as unconfirmed and exits 2, not as failed: the work carries on, so do not retry it; check the status the message names. `remember` prints `Memory write UNCONFIRMED` for the same reason.
@@ -54,7 +54,13 @@ A second Claude login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` keeps its se
 
 `captain-memo accounts pick` prints the logged-in account folder a new session should run under, one reason per account on stderr. Score = (100 − reserve − weekly used %) / hours to the weekly reset (at least 1 h), reserve 15 by default; a 5-hour window above 90% is skipped; figures older than 30 minutes count as 5 points more used; an account with no figures never beats one with room; a tie goes to your own account (`CLAUDE_CONFIG_DIR` when it names `~/.claude` or a `~/.claude-<name>` folder, else `~/.claude`). Exit 0 = a folder is printed; exit 3 = no account has room, or none is logged in: start nothing; exit 2 = bad arguments. Start the session as `CLAUDE_CONFIG_DIR=<that folder> claude`, leaving the variable unset for `~/.claude`. No worker is needed. Set `CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT` and `CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT` in the shell that runs it ([CONFIGURATION.md](CONFIGURATION.md#claude-accounts)).
 
-The figures are read from `rate-limits.json` in each account folder, which the example status line in [extras/statusline](../extras/statusline/README.md) writes, at most once a minute, while a session of that account is rendering it. Configure it in every account's `settings.json`. Without the file an account reads as unknown, and with no account known to have room the pick is your own account if it is logged in.
+**Setup: the usage figures.** The pick reads `rate-limits.json` in each account folder, and only the example status line in [extras/statusline](../extras/statusline/README.md) writes it: at most once a minute, while a session of that account is rendering it. Without the file an account reads as unknown, and with no account known to have room the pick is your own account if it is logged in and has no figures either. To set it up:
+
+1. Have `bash` and `jq`, and copy the script (from your checkout; a plugin install has no `extras/`, so download it from the GitHub [extras/statusline](https://github.com/kalinbogatzevski/captain-memo/tree/master/extras/statusline) folder): `cp extras/statusline/statusline-command.sh ~/.claude/statusline-command.sh`.
+2. Put the same `statusLine` in `~/.claude/settings.json` and in `~/.claude-b/settings.json` (a session started as `CLAUDE_CONFIG_DIR=~/.claude-b claude` reads only the second): `"statusLine": { "type": "command", "command": "bash ~/.claude/statusline-command.sh", "padding": 0 }`. Already have a status line of your own? Add the script's writer block to it instead ([how](../extras/statusline/README.md#your-own-status-line-instead)).
+3. Check: open a session of that account, send one prompt, then `cat ~/.claude-b/rate-limits.json`. With more than one account logged in, `captain-memo doctor` shows a `claude account usage` row.
+
+Until then `accounts pick` gives the reason `.claude-b: unknown: no file at ~/.claude-b/rate-limits.json` and prints a `hint: no usage figures for .claude-b. …` block with the script's path, the `statusLine` line and the check; `doctor` warns on `claude account usage` and the session-start note names the account. The full texts: [extras/statusline](../extras/statusline/README.md#what-you-see-until-then).
 
 ## Upkeep — disk and staleness
 
@@ -136,7 +142,7 @@ A live claim blocks. Another Claude Code, Codex or Gemini session's edit or uplo
 
 ### Session-start working rules
 
-Claude Code, Codex and Gemini sessions are sent a fixed set of working rules (under 3 KB) at session start, and again after `/compact` in Claude Code and Codex. The work-board steps come first, then seven rules: search memory before acting, never guess, committed is not deployed, ask when intent is unclear, `idea:` / `todo:` is homework, build the whole change first and run test suites only when the user asks (then once, never between steps, beside the database host and never over a WAN), and run independent work in parallel. They are always on in this release. When more than one Claude account is logged in on the machine (not on Windows), a short note follows: run `captain-memo accounts pick` before starting another Claude session there. Other AI tools get the work-board part through the captain-memo skill, when the model loads it.
+Claude Code, Codex and Gemini sessions are sent a fixed set of working rules (under 3 KB) at session start, and again after `/compact` in Claude Code and Codex. The work-board steps come first, then seven rules: search memory before acting, never guess, committed is not deployed, ask when intent is unclear, `idea:` / `todo:` is homework, build the whole change first and run test suites only when the user asks (then once, never between steps, beside the database host and never over a WAN), and run independent work in parallel. They are always on in this release. When more than one Claude account is logged in on the machine (not on Windows), a short note follows: run `captain-memo accounts pick` before starting another Claude session there. It adds a line naming any account without usage figures, which only the example status line writes ([setup](../extras/statusline/README.md#setup)). Other AI tools get the work-board part through the captain-memo skill, when the model loads it.
 
 ### Homework
 

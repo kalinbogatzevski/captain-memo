@@ -7,33 +7,117 @@ An example status line for Claude Code. It does two jobs:
 2. It writes the account's rate-limit figures to `<account dir>/rate-limits.json`, which is
    where `captain-memo accounts pick` gets them. Without this file every account reads
    "unknown", and the pick falls back to your own account if it is logged in; otherwise it
-   exits 3.
+   exits 3. Set it up in every account: see [Setup](#setup).
 
 It is not installed by `captain-memo install` and not part of the plugin: copy it yourself.
 It needs `bash`, `jq` and GNU `date`, `stat` and `find`. `curl` (captain segment) and `git`
 (branch segment) are optional; without them that segment is left out. It is written for Linux and Git Bash on
 Windows; it has not been tried on macOS, whose BSD `date` and `stat` take other flags.
 
-## Install
+## Setup
+
+`captain-memo accounts pick` gets each account's usage figures only from
+`<account dir>/rate-limits.json`, and only this script writes that file: at most once a minute,
+while a session of that account draws the status line. A session started as
+`CLAUDE_CONFIG_DIR=~/.claude-b claude` reads `~/.claude-b/settings.json`, not
+`~/.claude/settings.json`, so **every account needs it**. Until then every account reads
+"unknown".
+
+1. **Requirements:** `bash` and `jq` (see above for the rest).
+2. **Copy the script** (from your checkout):
+
+   ```bash
+   cp extras/statusline/statusline-command.sh ~/.claude/statusline-command.sh
+   chmod +x ~/.claude/statusline-command.sh
+   ```
+
+   This replaces any `~/.claude/statusline-command.sh` you already have, including one built
+   from [docs/statusline-integration.md](../../docs/statusline-integration.md). Back yours up
+   first, or keep yours and add the writer block below. You can also skip the copy and name the
+   script where it is: the hint `accounts pick` prints gives that path.
+3. **Set it in every account's `settings.json`.** The same line in both files:
+
+   `~/.claude/settings.json` (the account you start as plain `claude`):
+
+   ```json
+   "statusLine": { "type": "command", "command": "bash ~/.claude/statusline-command.sh", "padding": 0 }
+   ```
+
+   `~/.claude-b/settings.json` (the account you start as `CLAUDE_CONFIG_DIR=~/.claude-b claude`):
+
+   ```json
+   "statusLine": { "type": "command", "command": "bash ~/.claude/statusline-command.sh", "padding": 0 }
+   ```
+
+   One script serves both: it writes into `$CLAUDE_CONFIG_DIR` (default `~/.claude`), so each
+   account gets its own file (`statusline-command.sh:59-60`). A symlink from
+   `~/.claude-b/settings.json` to `~/.claude/settings.json` works too.
+4. **Check:** open a session of each account and send one prompt, then
+   `cat ~/.claude/rate-limits.json ~/.claude-b/rate-limits.json`. With more than one account
+   logged in, `captain-memo doctor` shows a `claude account usage` row:
+   `✓ claude account usage   .claude figures 0h02m old · .claude-b figures 0h29m old`. No file after a reply? Check
+   that this account's own `settings.json` has the `statusLine` and that `jq` is on `PATH`. If both
+   are right, Claude Code sent that session no rate-limit figures: the script writes only when it
+   has some (line 61).
+
+### Your own status line instead
+
+Keep it and add the writer block, lines 59-67 of `statusline-command.sh`. It needs the payload
+in `$input` and the two used-% values in `$five_h` and `$seven_d` (lines 31-51 set them);
+the first three lines below do that. If your script already reads stdin, drop the first line and
+use your variable as `$input`.
 
 ```bash
-cp extras/statusline/statusline-command.sh ~/.claude/statusline-command.sh
-chmod +x ~/.claude/statusline-command.sh
+input=$(cat)
+five_h=$(printf '%s' "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
+seven_d=$(printf '%s' "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
+rl_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; rl_dir="${rl_dir%/}"
+rl_file="$rl_dir/rate-limits.json"
+if [ -n "$five_h$seven_d" ] && [ -d "$rl_dir" ] && [ -z "$(find "$rl_file" -newermt '60 seconds ago' 2>/dev/null)" ]; then
+    printf '%s' "$input" | jq -c --arg a "${rl_dir##*/}" --argjson now "$(date +%s)" '
+        def win: if . == null or .used_percentage == null then null
+                 else {used_pct: .used_percentage, resets_at: (.resets_at | tonumber? // null)} end;
+        {account: $a, five_hour: (.rate_limits.five_hour | win), seven_day: (.rate_limits.seven_day | win), read_at: $now}' \
+        > "$rl_file.$$" 2>/dev/null && mv -f "$rl_file.$$" "$rl_file" 2>/dev/null || rm -f "$rl_file.$$"
+fi
 ```
 
-This replaces any `~/.claude/statusline-command.sh` you already have, including one built
-from [docs/statusline-integration.md](../../docs/statusline-integration.md). Back yours up first.
+### What you see until then
 
-Then point `settings.json` at it:
+`captain-memo accounts pick` prints, on stderr, one reason per account, for example:
 
-```json
-"statusLine": { "type": "command", "command": "bash ~/.claude/statusline-command.sh", "padding": 0 }
+```
+.claude-b: unknown: no file at ~/.claude-b/rate-limits.json
 ```
 
-**Every account needs it.** A second login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` reads
-`~/.claude-b/settings.json`, not `~/.claude/settings.json`. Add the same `statusLine` there (or
-make that file a symlink to the first one). Each account's `rate-limits.json` is written only by
-a session of that account.
+(`.claude-b: unknown: ~/.claude-b/rate-limits.json is unreadable or holds no usage figures` when
+the file is there but holds no figures), and then this hint (the path is where your checkout is):
+
+```
+hint: no usage figures for .claude-b. Only the bundled status line writes them (<account dir>/rate-limits.json), at most once a minute and only while a session of that account is open; it needs bash and jq.
+  Script: /home/me/captain-memo/extras/statusline/statusline-command.sh
+  Set it in ~/.claude-b/settings.json (each account reads only its own settings.json): "statusLine": { "type": "command", "command": "bash /home/me/captain-memo/extras/statusline/statusline-command.sh" }
+  Check: open a session of that account and send one prompt, then cat ~/.claude-b/rate-limits.json (or run captain-memo doctor).
+```
+
+A plugin install without a checkout has no script on disk; the `Script:` line then reads
+`download statusline-command.sh from https://github.com/kalinbogatzevski/captain-memo/tree/master/extras/statusline`
+and the command `"bash <where you saved it>"`. When no account is known to have room, the pick
+is your own account if it is logged in and has no figures either, and adds
+`no known account has room: using the own account .claude, usage unknown`; otherwise it exits 3.
+
+With more than one account logged in, the note at session start adds:
+
+```
+- No usage figures for .claude-b (the pick calls that unknown): only the bundled status line writes them, set as the statusLine in that account's own settings.json; `captain-memo accounts pick` prints how.
+```
+
+and `captain-memo doctor` warns:
+`! claude account usage   .claude figures 0h01m old · .claude-b no rate-limits.json` (or
+`.claude-b rate-limits.json unreadable`), with the same hint after `→` as the remedy.
+
+Figures older than 30 minutes (an account with no open session) show in the reason as
+`, figures 2h00m old (+5 margin)`; doctor shows their age on the same row and passes.
 
 ## What it shows
 

@@ -12,7 +12,7 @@ ctx:23% used  cache:125k  |  cm:● 2,413 obs · 571M  |  ↑4 pending
 - `↑4 pending` — observations still in the ingest queue (only shown when > 0).
 - `idx 45/279` — reindex progress (only shown while a reindex is running).
 
-> **A whole status line instead.** [extras/statusline](../extras/statusline/README.md) is a complete example `statusline-command.sh` (account, spend, rate-limit windows, captain-memo version). It also writes each account's `rate-limits.json`, which is where `captain-memo accounts pick` gets its figures; without it every account reads as unknown. Copying it to `~/.claude/statusline-command.sh` replaces the file this page has you edit, and every Claude account needs it in its own `settings.json` (`~/.claude-b/settings.json` for `CLAUDE_CONFIG_DIR=~/.claude-b claude`).
+> **A whole status line instead.** [extras/statusline](../extras/statusline/README.md) is a complete example `statusline-command.sh` (account, spend, rate-limit windows, captain-memo version). It also writes each account's `rate-limits.json`, which is where `captain-memo accounts pick` gets its figures; the bar on this page does not, so with it alone every account reads as unknown. Copying it to `~/.claude/statusline-command.sh` replaces the file this page has you edit; to keep this page's bar, add the script's writer block to your `statusline-command.sh` instead ([how](../extras/statusline/README.md#your-own-status-line-instead)). Either way every Claude account needs the status line in its own `settings.json`: `~/.claude/settings.json` and `~/.claude-b/settings.json` for `CLAUDE_CONFIG_DIR=~/.claude-b claude` ([setup](../extras/statusline/README.md#setup)).
 
 ## Prerequisites
 
