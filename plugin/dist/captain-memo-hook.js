@@ -1415,7 +1415,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.59.1",
+    version: "0.60.0",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder. Replaces claude-mem.",
     type: "module",
     private: true,
@@ -1950,9 +1950,9 @@ var init_auto_update = __esm(() => {
 });
 
 // src/shared/plugin-cache.ts
-import { existsSync as existsSync8, readFileSync as readFileSync11, readdirSync as readdirSync3, statSync as statSync6 } from "fs";
-import { homedir as homedir7 } from "os";
-import { join as join13 } from "path";
+import { existsSync as existsSync9, readFileSync as readFileSync12, readdirSync as readdirSync4, statSync as statSync6 } from "fs";
+import { homedir as homedir8 } from "os";
+import { join as join15 } from "path";
 function normalizePath(p) {
   return p.replace(/\\/g, "/").replace(/\/+$/, "");
 }
@@ -1982,7 +1982,7 @@ function parseInstalledPaths(json) {
 }
 function readPluginManifest(root) {
   try {
-    const m = JSON.parse(readFileSync11(join13(root, ".claude-plugin", "plugin.json"), "utf-8"));
+    const m = JSON.parse(readFileSync12(join15(root, ".claude-plugin", "plugin.json"), "utf-8"));
     if (typeof m.name !== "string")
       return null;
     return { name: m.name, version: typeof m.version === "string" ? m.version : null };
@@ -1992,29 +1992,29 @@ function readPluginManifest(root) {
 }
 function readInstalledPaths(file = INSTALLED_PLUGINS_PATH) {
   try {
-    return parseInstalledPaths(readFileSync11(file, "utf-8"));
+    return parseInstalledPaths(readFileSync12(file, "utf-8"));
   } catch {
     return null;
   }
 }
 var CACHE_ROOT, INSTALLED_PLUGINS_PATH;
 var init_plugin_cache = __esm(() => {
-  CACHE_ROOT = join13(homedir7(), ".claude", "plugins", "cache");
-  INSTALLED_PLUGINS_PATH = join13(homedir7(), ".claude", "plugins", "installed_plugins.json");
+  CACHE_ROOT = join15(homedir8(), ".claude", "plugins", "cache");
+  INSTALLED_PLUGINS_PATH = join15(homedir8(), ".claude", "plugins", "installed_plugins.json");
 });
 
 // src/cli/plugin-cache-refresh.ts
 import { spawnSync as spawnSync4 } from "child_process";
-import { existsSync as existsSync9, mkdirSync as mkdirSync9, readFileSync as readFileSync12, readdirSync as readdirSync4, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
-import { homedir as homedir8 } from "os";
-import { join as join14, delimiter, isAbsolute as isAbsolute3 } from "path";
-function marketplacePointsAtCheckout(repoRoot, home = homedir8()) {
+import { existsSync as existsSync10, mkdirSync as mkdirSync9, readFileSync as readFileSync13, readdirSync as readdirSync5, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
+import { homedir as homedir9 } from "os";
+import { join as join16, delimiter, isAbsolute as isAbsolute3 } from "path";
+function marketplacePointsAtCheckout(repoRoot, home = homedir9()) {
   return marketplaceState(repoRoot, home) === "ours";
 }
-function marketplaceState(repoRoot, home = homedir8()) {
+function marketplaceState(repoRoot, home = homedir9()) {
   try {
-    const file = join14(home, ".claude", "plugins", "known_marketplaces.json");
-    const parsed = JSON.parse(readFileSync12(file, "utf-8"));
+    const file = join16(home, ".claude", "plugins", "known_marketplaces.json");
+    const parsed = JSON.parse(readFileSync13(file, "utf-8"));
     const entry = parsed["captain-memo"];
     if (!entry)
       return "absent";
@@ -2024,20 +2024,20 @@ function marketplaceState(repoRoot, home = homedir8()) {
     return "unknown";
   }
 }
-function findClaudeBinary(home = homedir8()) {
+function findClaudeBinary(home = homedir9()) {
   const path = (process.env.PATH ?? "").split(delimiter).filter((d) => d && isAbsolute3(d)).join(delimiter);
   const onPath = path ? Bun.which("claude", { PATH: path, cwd: home }) : null;
   if (onPath && isAbsolute3(onPath))
     return onPath;
   const exe = process.platform === "win32" ? "claude.exe" : "claude";
-  for (const p of [join14(home, ".local", "bin", exe), join14(home, ".claude", "local", exe), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
-    if (existsSync9(p))
+  for (const p of [join16(home, ".local", "bin", exe), join16(home, ".claude", "local", exe), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
+    if (existsSync10(p))
       return p;
   }
   return null;
 }
-function activeCachedVersion(home = homedir8(), runningVersion) {
-  const installed = readInstalledPaths(join14(home, ".claude", "plugins", "installed_plugins.json"));
+function activeCachedVersion(home = homedir9(), runningVersion) {
+  const installed = readInstalledPaths(join16(home, ".claude", "plugins", "installed_plugins.json"));
   if (installed === null)
     return null;
   let first = null;
@@ -2067,7 +2067,7 @@ function refreshPluginCacheIfStale(runningVersion, repoRoot = REPO_ROOT3, deps =
     const bin = findClaudeBinary();
     if (!bin)
       return { refreshed: false, skipped: "claude not found" };
-    run = (args) => spawnSync4(bin, args, { stdio: "pipe", timeout: 120000, cwd: homedir8() }).status ?? 1;
+    run = (args) => spawnSync4(bin, args, { stdio: "pipe", timeout: 120000, cwd: homedir9() }).status ?? 1;
   }
   if (run(["plugin", "marketplace", "update", "captain-memo"]) !== 0)
     return { refreshed: false, skipped: "marketplace update failed" };
@@ -2081,7 +2081,7 @@ var REPO_ROOT3, CACHE_REFRESH_LOCK = ".plugin-cache-refresh.lock";
 var init_plugin_cache_refresh = __esm(() => {
   init_plugin_cache();
   init_paths();
-  REPO_ROOT3 = join14(import.meta.dir, "..", "..");
+  REPO_ROOT3 = join16(import.meta.dir, "..", "..");
 });
 
 // src/shared/vscode-paths.ts
@@ -2098,40 +2098,40 @@ var init_vscode_paths = __esm(() => {
 });
 
 // src/shared/kimi-home.ts
-import { homedir as homedir9 } from "os";
-import { join as join15 } from "path";
-function kimiCodeHomeDir(home = homedir9(), env = process.env) {
-  return env.KIMI_CODE_HOME || join15(home, ".kimi-code");
+import { homedir as homedir10 } from "os";
+import { join as join17 } from "path";
+function kimiCodeHomeDir(home = homedir10(), env = process.env) {
+  return env.KIMI_CODE_HOME || join17(home, ".kimi-code");
 }
 var init_kimi_home = () => {};
 
 // src/shared/codex-home.ts
-import { homedir as homedir10 } from "os";
-import { join as join16 } from "path";
-function codexHomeDir(home = homedir10(), env = process.env) {
-  return env.CODEX_HOME || join16(home, ".codex");
+import { homedir as homedir11 } from "os";
+import { join as join18 } from "path";
+function codexHomeDir(home = homedir11(), env = process.env) {
+  return env.CODEX_HOME || join18(home, ".codex");
 }
 var init_codex_home = () => {};
 
 // src/cli/skill-refresh.ts
-import { existsSync as existsSync10, copyFileSync as copyFileSync2 } from "fs";
-import { join as join17 } from "path";
+import { existsSync as existsSync11, copyFileSync as copyFileSync2 } from "fs";
+import { join as join19 } from "path";
 function resolveMemoSkillSource(base = import.meta.dir) {
   return [
-    join17(base, "..", "..", "skills", "captain-memo", "SKILL.md"),
-    join17(base, "..", "portable", "captain-memo", "SKILL.md")
-  ].find((p) => existsSync10(p)) ?? null;
+    join19(base, "..", "..", "skills", "captain-memo", "SKILL.md"),
+    join19(base, "..", "portable", "captain-memo", "SKILL.md")
+  ].find((p) => existsSync11(p)) ?? null;
 }
 function refreshMemoSkills(source, home, deps = {}) {
-  const exists = deps.exists ?? existsSync10;
+  const exists = deps.exists ?? existsSync11;
   const copy = deps.copy ?? copyFileSync2;
   if (!exists(source))
     return [];
   const refreshed = [];
   const dests = new Set([
-    ...[...MEMO_SKILL_RELPATHS, ...VSCODE_SKILL_RELPATHS].map((rel) => join17(home, ...rel.split("/"))),
-    join17(kimiCodeHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md"),
-    join17(codexHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md")
+    ...[...MEMO_SKILL_RELPATHS, ...VSCODE_SKILL_RELPATHS].map((rel) => join19(home, ...rel.split("/"))),
+    join19(kimiCodeHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md"),
+    join19(codexHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md")
   ]);
   for (const dest of dests) {
     if (!exists(dest))
@@ -2392,8 +2392,8 @@ if (isMainModule(import.meta)) {
 
 // src/hooks/session-start.ts
 init_shared2();
-import { join as join18 } from "path";
-import { homedir as homedir11 } from "os";
+import { join as join20 } from "path";
+import { homedir as homedir12 } from "os";
 
 // src/hooks/local-articles.ts
 var LOCAL_ARTICLES = [
@@ -2421,15 +2421,89 @@ var LOCAL_ARTICLES = [
 ].join(`
 `);
 
+// src/shared/claude-account-pick.ts
+import { existsSync as existsSync7, readdirSync as readdirSync3, readFileSync as readFileSync10 } from "fs";
+import { homedir as homedir6 } from "os";
+import { join as join13 } from "path";
+
+// src/shared/claude-accounts.ts
+import { basename as basename2, join as join12, resolve as resolve5 } from "path";
+var CLAUDE_ACCOUNT_RE = /^\.claude(-[A-Za-z0-9_][A-Za-z0-9_.-]{0,39})?$/;
+function claudeAccounts(env, homeEntries) {
+  return homeEntries.filter((n) => CLAUDE_ACCOUNT_RE.test(n) && (n === ".claude" || env.exists(join12(env.home, n, ".credentials.json")) || env.exists(join12(env.home, n, ".claude.json")))).sort();
+}
+
+// src/shared/claude-account-pick.ts
+function hostClaudeAccountEnv(home = homedir6()) {
+  let entries = [];
+  try {
+    entries = readdirSync3(home);
+  } catch {}
+  return {
+    env: { home, env: process.env, readFile: (p) => {
+      try {
+        return readFileSync10(p, "utf8");
+      } catch {
+        return null;
+      }
+    }, exists: (p) => existsSync7(p) },
+    entries
+  };
+}
+var rec = (v) => v && typeof v === "object" ? v : null;
+var str = (v) => typeof v === "string" && v.trim().length > 0;
+function claudeCredsFreshness(env, credsPath, nowMs) {
+  const raw = env.readFile(credsPath);
+  if (raw == null)
+    return env.exists(credsPath) ? "unreadable" : "signed_out";
+  if (!raw.trim())
+    return "unreadable";
+  let json;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return "unreadable";
+  }
+  const oauth = rec(rec(json)?.claudeAiOauth);
+  if (!str(oauth?.accessToken))
+    return "signed_out";
+  const exp = oauth.expiresAt;
+  if (typeof exp !== "number" || exp > nowMs)
+    return "usable";
+  return str(oauth.refreshToken) ? "usable" : "expired";
+}
+var WEEK_S = 7 * 86400;
+var ACCOUNT_STALE_S = 30 * 60;
+function pickableClaudeAccounts(env, homeEntries, nowMs, platform = process.platform) {
+  return claudeAccounts(env, homeEntries).filter((a) => {
+    const s = claudeCredsFreshness(env, join13(env.home, a, ".credentials.json"), nowMs);
+    return s === "usable" || s === "signed_out" && platform === "darwin";
+  });
+}
+function claudeAccountsNote(env, homeEntries, nowMs, starts = false, platform = process.platform) {
+  if (platform === "win32")
+    return "";
+  const accounts = pickableClaudeAccounts(env, homeEntries, nowMs, platform);
+  if (accounts.length < 2)
+    return "";
+  return [
+    `## Claude accounts on this machine: ${accounts.join(", ")}`,
+    "- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner) and its reasons; exit 3 = no account has room, start nothing and say so.",
+    "- Start it as `CLAUDE_CONFIG_DIR=<that dir> claude ...`, except ~/.claude: leave CLAUDE_CONFIG_DIR unset for that one.",
+    ...starts ? ["- `native_session_open` and homework jobs pick by themselves when you name no `claude_account`; a homework job waits while no account has room."] : []
+  ].join(`
+`);
+}
+
 // src/hooks/session-start.ts
 init_paths();
 init_version();
 init_self_update();
 
 // src/shared/windows-shim.ts
-import { existsSync as existsSync7, readFileSync as readFileSync10 } from "fs";
-import { homedir as homedir6 } from "os";
-import { join as join12 } from "path";
+import { existsSync as existsSync8, readFileSync as readFileSync11 } from "fs";
+import { homedir as homedir7 } from "os";
+import { join as join14 } from "path";
 
 // src/shared/platform.ts
 var isWindows = process.platform === "win32";
@@ -2437,11 +2511,11 @@ var isMac = process.platform === "darwin";
 var isLinux = process.platform === "linux";
 
 // src/shared/windows-shim.ts
-function windowsCliShimPath(env = process.env, home = homedir6()) {
-  return join12(env.LOCALAPPDATA ?? join12(home, "AppData", "Local"), "captain-memo", "bin", "captain-memo.cmd");
+function windowsCliShimPath(env = process.env, home = homedir7()) {
+  return join14(env.LOCALAPPDATA ?? join14(home, "AppData", "Local"), "captain-memo", "bin", "captain-memo.cmd");
 }
 var WINDOWS_SHIM_FIX = "bun src\\cli\\index.ts install --yes   (run it from the captain-memo checkout; `captain-memo doctor` cannot start while the shim is stale, use `bun src\\cli\\index.ts doctor` there)";
-function windowsShimState(body, exists = existsSync7) {
+function windowsShimState(body, exists = existsSync8) {
   const entry = /^\s*bun\s+"([^"]+)"/im.exec(body)?.[1];
   if (!entry)
     return { state: "unknown" };
@@ -2452,12 +2526,12 @@ function windowsShimState(body, exists = existsSync7) {
 function windowsShimStaleText(path, reason) {
   return `The captain-memo command on your PATH (${path}) is stale: ${reason}, so \`captain-memo <anything>\` fails with "Module not found". Fix: ${WINDOWS_SHIM_FIX}`;
 }
-function staleWindowsShimNotice(path = isWindows ? windowsCliShimPath() : null, exists = existsSync7) {
+function staleWindowsShimNotice(path = isWindows ? windowsCliShimPath() : null, exists = existsSync8) {
   if (!path)
     return null;
   let body;
   try {
-    body = readFileSync10(path, "utf-8");
+    body = readFileSync11(path, "utf-8");
   } catch {
     return null;
   }
@@ -2623,6 +2697,16 @@ function formatTransitionBanner(t, willAnnounce, now = Date.now()) {
   ].join(`
 `);
 }
+function localArticles() {
+  let note = "";
+  try {
+    const h = hostClaudeAccountEnv();
+    note = claudeAccountsNote(h.env, h.entries, Date.now());
+  } catch {}
+  return [LOCAL_ARTICLES, note].filter(Boolean).join(`
+
+`);
+}
 async function nativeMain() {
   try {
     await readStdinJson();
@@ -2633,7 +2717,7 @@ async function nativeMain() {
     if (hw.ok && hw.body)
       homework = homeworkStartLines(hw.body.items);
   } catch {}
-  writeStdout(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [LOCAL_ARTICLES, homework].filter(Boolean).join(`
+  writeStdout(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [localArticles(), homework].filter(Boolean).join(`
 
 `) } }));
 }
@@ -2752,7 +2836,7 @@ async function main2() {
   }
   try {
     await Promise.resolve().then(() => init_plugin_cache_refresh());
-    const lock = join18(DATA_DIR, CACHE_REFRESH_LOCK);
+    const lock = join20(DATA_DIR, CACHE_REFRESH_LOCK);
     if (acquireHealLock(lock)) {
       try {
         const r = refreshPluginCacheIfStale(VERSION);
@@ -2772,7 +2856,7 @@ async function main2() {
     await Promise.resolve().then(() => init_skill_refresh());
     const memoSource = resolveMemoSkillSource();
     if (memoSource)
-      refreshMemoSkills(memoSource, homedir11());
+      refreshMemoSkills(memoSource, homedir12());
   } catch (err) {
     logHookError("SessionStart", err);
   }
@@ -2787,7 +2871,7 @@ async function main2() {
 ${banner}` : banner;
   const hw = stats.ok && stats.body ? await workerFetch("/homework/list?status=open", { method: "GET", timeoutMs: 1500 }) : null;
   const homework = hw?.ok && hw.body ? hw.body.items : [];
-  const articles = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: LOCAL_ARTICLES } };
+  const articles = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: localArticles() } };
   if (stats.ok && stats.body) {
     writeStdout(JSON.stringify({
       continue: true,
@@ -2839,7 +2923,7 @@ async function fetchNews(from, to) {
 init_shared2();
 
 // src/hooks/shell-writes.ts
-import { resolve as resolve5 } from "path";
+import { resolve as resolve6 } from "path";
 var MAX_SHELL_FILES = 25;
 function coarseClaimFor(cwd) {
   return `${cwd}/**`;
@@ -3040,7 +3124,7 @@ function splitSegments(command, cwd, shell = "posix") {
   for (const r of raw) {
     const cd = chdirTarget(r.seg);
     if (cd !== null) {
-      dir = cd === "" || dir === null ? null : resolve5(dir, norm(cd));
+      dir = cd === "" || dir === null ? null : resolve6(dir, norm(cd));
       continue;
     }
     out.push({ ...r, dir });
@@ -3063,7 +3147,7 @@ function scriptWrites(command, cwd) {
       const t = m[2] ?? "";
       if (NOT_A_FILE.test(t) || unresolvable(t) || t.includes("{") || notAPath(t))
         continue;
-      const abs = resolve5(cwd, t);
+      const abs = resolve6(cwd, t);
       if (!out.includes(abs))
         out.push(abs);
     }
@@ -3103,7 +3187,7 @@ function parseWrittenPaths(command, cwd, shell = "posix") {
         unresolved = true;
         continue;
       }
-      const abs = resolve5(d, norm(t));
+      const abs = resolve6(d, norm(t));
       if (seen.has(abs))
         continue;
       seen.add(abs);
@@ -3128,10 +3212,10 @@ function parseWrittenPaths(command, cwd, shell = "posix") {
 }
 
 // src/hooks/deploy-guard.ts
-import { resolve as resolve6, basename as basename2, dirname as dirname4, join as join19, relative } from "path";
+import { resolve as resolve7, basename as basename3, dirname as dirname4, join as join21, relative } from "path";
 import { createHash } from "crypto";
-import { homedir as homedir12 } from "os";
-import { existsSync as existsSync11, statSync as statSync7, readFileSync as readFileSync13, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
+import { homedir as homedir13 } from "os";
+import { existsSync as existsSync12, statSync as statSync7, readFileSync as readFileSync14, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
 import { spawnSync as spawnSync5 } from "child_process";
 init_paths();
 init_branch();
@@ -3173,7 +3257,7 @@ var RSYNC_VALUE_FLAGS = new Set([
 ]);
 var SSH_VALUE_FLAGS = new Set(["-p", "-i", "-o", "-J", "-F", "-l", "-L", "-R", "-D", "-b", "-c", "-E", "-e", "-m", "-O", "-Q", "-S", "-W", "-w", "-B"]);
 var SSH_PASS = new Set(["-p", "-i", "-o", "-J", "-F", "-l"]);
-var tilde = (p) => p === "~" || p.startsWith("~/") ? homedir12() + p.slice(1) : p;
+var tilde = (p) => p === "~" || p.startsWith("~/") ? homedir13() + p.slice(1) : p;
 function sshPassArgs(toks) {
   const out = [];
   for (let i = 0;i < toks.length; i++) {
@@ -3333,10 +3417,10 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
                 unchecked++;
                 continue;
               }
-              const local = resolve6(dir, tilde(src));
+              const local = resolve7(dir, tilde(src));
               const isDirSrc = recursive && (isDir(local) || src.endsWith("/"));
               const intoDir = destTok.endsWith("/") || sources.length > 1 || dest.path === "" || name === "rsync" && isDirSrc && !src.endsWith("/");
-              let path = intoDir ? dest.path === "" ? basename2(local) : `${dest.path.replace(/\/+$/, "")}/${basename2(local)}` : dest.path;
+              let path = intoDir ? dest.path === "" ? basename3(local) : `${dest.path.replace(/\/+$/, "")}/${basename3(local)}` : dest.path;
               if (name === "rsync" && isDirSrc && src.endsWith("/"))
                 path = dest.path.replace(/\/+$/, "");
               uploads.push({ local, userhost: dest.userhost, path, sshArgs: [...sshArgs], ...isDirSrc ? { dir: true } : !intoDir ? { orDir: true } : {} });
@@ -3346,8 +3430,8 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
               const r = remoteSpec(src);
               if (!r || !r.path || r.path.includes("*") || src.includes("$"))
                 continue;
-              const destAbs = resolve6(dir, tilde(destTok));
-              const local = destTok.endsWith("/") || destTok === "." || isDir(destAbs) ? join19(destAbs, basename2(r.path)) : destAbs;
+              const destAbs = resolve7(dir, tilde(destTok));
+              const local = destTok.endsWith("/") || destTok === "." || isDir(destAbs) ? join21(destAbs, basename3(r.path)) : destAbs;
               downloads.push({ local, userhost: r.userhost, path: r.path, sshArgs: [...sshArgs] });
             }
           }
@@ -3382,7 +3466,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
             if (src.includes("$") || path.includes("$") || userhost.includes("$"))
               unchecked++;
             else if (src)
-              uploads.push({ local: resolve6(dir, tilde(src)), userhost, path, sshArgs });
+              uploads.push({ local: resolve7(dir, tilde(src)), userhost, path, sshArgs });
             continue;
           }
           if (up && piped) {
@@ -3393,7 +3477,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
             if (/[$*?{]/.test(src) || path.includes("$") || userhost.includes("$") || prev.dir === null)
               unchecked++;
             else
-              uploads.push({ local: resolve6(prev.dir, tilde(src)), userhost, path, sshArgs });
+              uploads.push({ local: resolve7(prev.dir, tilde(src)), userhost, path, sshArgs });
             continue;
           }
           const down = /^\s*cat\s+([^\s;|&<>'"]+)\s*$/.exec(remoteCmd);
@@ -3401,7 +3485,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
           if (down && outRedirect) {
             const tok = sub(tokenize(seg.slice(outRedirect.index + outRedirect[0].length))[0] ?? "");
             if (tok && !tok.includes("$"))
-              downloads.push({ local: resolve6(dir, tilde(tok)), userhost, path: down[1], sshArgs });
+              downloads.push({ local: resolve7(dir, tilde(tok)), userhost, path: down[1], sshArgs });
           }
         }
       }
@@ -3427,7 +3511,7 @@ function decideDeploy(server, known) {
 function denyDeployText(t, md5, holder) {
   const k = remoteKey(t);
   const board = holder ? `; the board last saw ${holder.local} held by ${holder.session_id} (${holder.agent ?? "?"}, ${Math.round((holder.age_s ?? 0) / 60)} min ago)` : "";
-  return `DEPLOY BLOCKED: ${k} on the server (md5 ${md5.slice(0, 8)}) is not your file, not a committed version (HEAD, the last ${COMMITTED_DEPTH} commits or the default branch), and not a copy you fetched or uploaded in this session. Someone deployed uncommitted work there${board}. Uploading now erases it. Instead: 1) scp ${t.sshArgs.includes("-p") ? `-P ${t.sshArgs[t.sshArgs.indexOf("-p") + 1]} ` : ""}${k} <your scratchpad>/${basename2(t.path)}.live  2) apply your change onto that LIVE copy  3) upload the merged file (the guard allows an upload whose server copy matches what you fetched). Do not bypass this with another command. If the user explicitly wants to overwrite, they type \`override: ${k}\`.`;
+  return `DEPLOY BLOCKED: ${k} on the server (md5 ${md5.slice(0, 8)}) is not your file, not a committed version (HEAD, the last ${COMMITTED_DEPTH} commits or the default branch), and not a copy you fetched or uploaded in this session. Someone deployed uncommitted work there${board}. Uploading now erases it. Instead: 1) scp ${t.sshArgs.includes("-p") ? `-P ${t.sshArgs[t.sshArgs.indexOf("-p") + 1]} ` : ""}${k} <your scratchpad>/${basename3(t.path)}.live  2) apply your change onto that LIVE copy  3) upload the merged file (the guard allows an upload whose server copy matches what you fetched). Do not bypass this with another command. If the user explicitly wants to overwrite, they type \`override: ${k}\`.`;
 }
 function deployNudge(t, note) {
   return `DEPLOY: server copy of ${t.path} ${note}. Build a deploy from the LIVE copy plus your change, never from HEAD plus your change.`;
@@ -3448,7 +3532,7 @@ function localMd5(p) {
     const st = statSync7(p);
     if (!st.isFile() || st.size > MAX_HASH_BYTES)
       return null;
-    return md5Of(readFileSync13(p));
+    return md5Of(readFileSync14(p));
   } catch {
     return null;
   }
@@ -3489,7 +3573,7 @@ function committedMd5s(file, remotePath, cwd) {
     if (rel.startsWith("..") && remotePath && cwd) {
       root = detectRepoRootSync(cwd);
       const parts = remotePath.split("/").filter(Boolean);
-      const i = root ? parts.findIndex((_, k) => existsSync11(join19(root, ...parts.slice(k)))) : -1;
+      const i = root ? parts.findIndex((_, k) => existsSync12(join21(root, ...parts.slice(k)))) : -1;
       rel = i >= 0 ? parts.slice(i).join("/") : "..";
     }
     if (!root || rel.startsWith(".."))
@@ -3528,10 +3612,10 @@ function committedMd5s(file, remotePath, cwd) {
   } catch {}
   return out;
 }
-var baseFile = (sid) => join19(process.env.CAPTAIN_MEMO_DATA_DIR ?? DATA_DIR, "deploy-base", `${sid.replace(/[^A-Za-z0-9_.-]/g, "_")}.json`);
+var baseFile = (sid) => join21(process.env.CAPTAIN_MEMO_DATA_DIR ?? DATA_DIR, "deploy-base", `${sid.replace(/[^A-Za-z0-9_.-]/g, "_")}.json`);
 function readBaselines(sid) {
   try {
-    return JSON.parse(readFileSync13(baseFile(sid), "utf-8"));
+    return JSON.parse(readFileSync14(baseFile(sid), "utf-8"));
   } catch {
     return {};
   }
@@ -3541,7 +3625,7 @@ function recordBaseline(sid, key, md5, how) {
     const b = readBaselines(sid);
     b[key] = [...(b[key] ?? []).filter((e) => e.md5 !== md5), { md5, how }].slice(-5);
     const f = baseFile(sid);
-    if (!existsSync11(dirname4(f)))
+    if (!existsSync12(dirname4(f)))
       mkdirSync10(dirname4(f), { recursive: true });
     writeFileSync10(f, JSON.stringify(b));
   } catch {}
@@ -3559,7 +3643,7 @@ function checkUploads(sid, uploads, opts = {}) {
   }
   const nudges = [];
   for (const group of byHost.values()) {
-    const inside = (u) => `${u.path.replace(/\/+$/, "")}/${basename2(u.local)}`;
+    const inside = (u) => `${u.path.replace(/\/+$/, "")}/${basename3(u.local)}`;
     const maybe = group.filter((u) => u.orDir);
     const server = remoteMd5s(group[0].userhost, group[0].sshArgs, [...group.map((u) => u.path), ...maybe.map(inside)], opts.killMs, maybe.map((u) => u.path));
     for (const u of group) {
@@ -3781,9 +3865,9 @@ function globsOverlap(aGlobs, bGlobs) {
 }
 
 // src/shared/ai-process.ts
-import { readFileSync as readFileSync14 } from "fs";
+import { readFileSync as readFileSync15 } from "fs";
 import { spawnSync as spawnSync6 } from "child_process";
-import { basename as basename3 } from "path";
+import { basename as basename4 } from "path";
 import { dlopen, FFIType } from "bun:ffi";
 var MAX_DEPTH = 8;
 var PS_TIMEOUT_MS = 1000;
@@ -3816,7 +3900,7 @@ function psWalk(agents, start, snapshot) {
   }
   return;
 }
-var name = (arg) => arg ? basename3(arg).replace(/\.[cm]?js$/, "") : "";
+var name = (arg) => arg ? basename4(arg).replace(/\.[cm]?js$/, "") : "";
 var TH32CS_SNAPPROCESS = 2;
 var PE32W_SIZE = 568;
 var PE32W_PID = 8;
@@ -3903,12 +3987,12 @@ function aiProcessPid(agents, start = process.ppid, root = "/proc", platform = p
   let pid = start;
   for (let i = 0;i < MAX_DEPTH && pid > 1; i++) {
     try {
-      const comm = readFileSync14(`${root}/${pid}/comm`, "utf8").trim();
-      const argv = readFileSync14(`${root}/${pid}/cmdline`, "utf8").split("\x00");
+      const comm = readFileSync15(`${root}/${pid}/comm`, "utf8").trim();
+      const argv = readFileSync15(`${root}/${pid}/cmdline`, "utf8").split("\x00");
       const script = argv.slice(1).find((a) => a !== "" && !a.startsWith("-"));
       if (agents.some((a) => comm === a || name(argv[0]) === a || name(script) === a))
         return pid;
-      const stat = readFileSync14(`${root}/${pid}/stat`, "utf8");
+      const stat = readFileSync15(`${root}/${pid}/stat`, "utf8");
       pid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
     } catch {
       return;
@@ -3918,7 +4002,7 @@ function aiProcessPid(agents, start = process.ppid, root = "/proc", platform = p
 }
 
 // src/hooks/pre-tool-use.ts
-import { resolve as resolve7, dirname as dirname5 } from "path";
+import { resolve as resolve8, dirname as dirname5 } from "path";
 var HOOK_TIMEOUT_MS3 = Number(process.env.CAPTAIN_MEMO_PRE_TOOL_USE_TIMEOUT_MS ?? 1500);
 var MAX_FILES = 25;
 var HOST_EXIT_MARGIN_MS2 = 750;
@@ -4038,7 +4122,7 @@ async function main4(opts = {}) {
   const agent = opts.agent ?? "claude";
   const advisories = [];
   let deny;
-  const abs = (p) => cwd ? resolve7(cwd, p) : p;
+  const abs = (p) => cwd ? resolve8(cwd, p) : p;
   const claim = async (touched, extra = {}) => {
     try {
       const r = await publishClaim(sid, cwd, touched.filter((p) => !scratchPath(p)), { agent, ...extra, ...opts.hostTimeoutMs !== undefined ? { hostTimeoutMs: opts.hostTimeoutMs } : {} });

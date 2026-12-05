@@ -7,6 +7,13 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.60.0] — 2026-12-05
+
+### Added
+
+- **`captain-memo accounts pick`: which Claude account a new session should run under.** With more than one account logged in on the machine (`~/.claude`, `~/.claude-b`, …) it prints the account dir with the most room left per hour until its weekly reset, 15% kept back for the owner: score = (100 − 15 − weekly used) / hours to the reset; a 5-hour window above 90% is skipped; figures older than 30 min get a 5-point margin; an account with no figures never beats one with room. Reasons on stderr, exit 3 = no account has room. Reads the `rate-limits.json` the captain-aware status line writes into each account dir; needs no worker. Env: `CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT` (15), `CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT` (5).
+- **Sessions are told at start** (a short note, only when more than one account is logged in) to run it before starting another Claude session on the machine.
+
 ## [0.59.1] — 2026-12-05
 
 ### Security

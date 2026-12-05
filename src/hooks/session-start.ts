@@ -3,6 +3,7 @@ import { homedir } from 'os';
 import { readStdinJson, writeStdout, workerFetch, logHookError, workerFailureMessage, isMainModule } from './shared.ts';
 import { homeworkDueFirst, homeworkDueParts, homeworkStartLines, type HomeworkItem } from '../worker/homework.ts';
 import { LOCAL_ARTICLES } from './local-articles.ts';
+import { claudeAccountsNote, hostClaudeAccountEnv } from '../shared/claude-account-pick.ts';
 import { DEFAULT_HOOK_TIMEOUT_MS, ENV_HOOK_TIMEOUT_MS, DEFAULT_WORKER_PORT, DATA_DIR } from '../shared/paths.ts';
 import { VERSION } from '../shared/version.ts';
 import { consumeUpgrade, formatUpgradeBanner, formatAutoUpdateBanner, formatAutoUpdateBlockedBanner, formatRollbackBanner, writeMarker, compareSemver } from '../shared/self-update.ts';
@@ -173,6 +174,14 @@ function formatTransitionBanner(t: WorkerTransition, willAnnounce: boolean, now:
   ].join('\n');
 }
 
+/** The local articles plus, with more than one Claude account logged in on this machine, how to pick one for a session you
+ *  start (#1646). One readdir of home plus a few small files; best-effort. */
+function localArticles(): string {
+  let note = '';
+  try { const h = hostClaudeAccountEnv(); note = claudeAccountsNote(h.env, h.entries, Date.now()); } catch { /* best-effort */ }
+  return [LOCAL_ARTICLES, note].filter(Boolean).join('\n\n');
+}
+
 /** Codex / Gemini SessionStart (startup, resume, clear; Codex also compact): the local articles plus the open homework
  *  as additionalContext, which is what Claude Code's banner carries for itself. One bounded worker read for the
  *  homework (a worker that is down or slow costs 1.5 s at most and adds nothing); none of main()'s self-heal,
@@ -184,7 +193,7 @@ export async function nativeMain(): Promise<void> {
     const hw = await workerFetch<{ items: HomeworkItem[] }>('/homework/list?status=open', { method: 'GET', timeoutMs: 1_500 });
     if (hw.ok && hw.body) homework = homeworkStartLines(hw.body.items);
   } catch { /* best-effort: a malformed body must not cost the articles either */ }
-  writeStdout(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: [LOCAL_ARTICLES, homework].filter(Boolean).join('\n\n') } }));
+  writeStdout(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: [localArticles(), homework].filter(Boolean).join('\n\n') } }));
 }
 
 // Shown when the worker is confirmed ALIVE via /health but the heavier /stats snapshot
@@ -433,7 +442,7 @@ export async function main(): Promise<void> {
 
   // The work-board Foundation and the local articles go into THIS session's context (local-articles.ts says why).
   // Static text, so it rides on every branch below: a session whose worker is down still gets the rules.
-  const articles = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: LOCAL_ARTICLES } };
+  const articles = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: localArticles() } };
 
   if (stats.ok && stats.body) {
     // Claude Code's SessionStart hook protocol expects a JSON envelope on

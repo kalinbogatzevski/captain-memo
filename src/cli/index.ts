@@ -15,6 +15,7 @@ import { connectCommand } from './commands/connect.ts';
 import { ADAPTERS } from './cross-ai.ts';
 import { uninstallCommand } from './commands/uninstall.ts';
 import { doctorCommand } from './commands/doctor.ts';
+import { accountsCommand } from './commands/accounts.ts';
 import { queueCommand } from './commands/queue.ts';
 import { maintenanceCommand } from './commands/maintenance.ts';
 import { inspectClaudeMemCommand } from './commands/inspect-claude-mem.ts';
@@ -67,6 +68,7 @@ Commands:
   install      Interactive wizard — installs everything (embedder, worker, plugin)
   connect      Wire other AI tools to the shared worker: ${ADAPTERS.map((a) => a.id).join(', ')} (--list)
   uninstall    Clean removal of everything (--purge for data too)
+  accounts     pick — the Claude account a new session should run under (most room until its weekly reset; exit 3 = none)
   doctor       Health probe across embedder / worker / plugin
   restart      Restart the local worker (reload config / recover). --force to hard-stop
   install-hooks Register hooks manually (advanced — \`install\` does this for you)
@@ -202,6 +204,9 @@ export async function main(args: string[]): Promise<void> {
       break;
     case 'doctor':
       exit = await doctorCommand(args.slice(1));
+      break;
+    case 'accounts':
+      exit = accountsCommand(args.slice(1));
       break;
     case 'inspect-claude-mem':
       exit = await inspectClaudeMemCommand(args.slice(1));
