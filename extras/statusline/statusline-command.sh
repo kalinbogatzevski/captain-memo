@@ -176,7 +176,10 @@ shorten_path() {
 # not what is live. The refresh runs detached and the render uses whatever is already cached,
 # so a slow or dead worker costs nothing. The stamp claims the slot so concurrent renders
 # cannot pile up background curls.
-cm_cache="${TMPDIR:-/tmp}/.cm-statusline-captain"
+# Per-user 0700 dir, not a shared /tmp: a predictable /tmp name can be pre-planted as a symlink.
+cm_dir="${XDG_CACHE_HOME:-$HOME/.cache}/captain-memo"
+mkdir -p -m 700 "$cm_dir" 2>/dev/null
+cm_cache="$cm_dir/statusline-captain"
 cm_stamp="${cm_cache}.stamp"
 if [ $(( $(date +%s) - $(stat -c %Y "$cm_stamp" 2>/dev/null || echo 0) )) -gt 60 ]; then
     : > "$cm_stamp" 2>/dev/null      # claim the refresh slot before spawning
@@ -227,9 +230,9 @@ disp_cwd=$(shorten_path "$cwd" "$path_max")
 emit "$disp_cwd" "${B}${PATHC}${disp_cwd}${R}"
 
 if [ -n "$cwd" ]; then
-    b=$(git -C "$cwd" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
+    b=$(git -c core.fsmonitor=false -C "$cwd" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
     if [ -n "$b" ]; then
-        if [ -n "$(git -C "$cwd" --no-optional-locks status --porcelain -uno 2>/dev/null | head -1)" ]; then
+        if [ -n "$(git -c core.fsmonitor=false -C "$cwd" --no-optional-locks status --porcelain -uno 2>/dev/null | head -1)" ]; then
             emit "${b}*" "${GITC}${b}${B}${DIRTYC}*${R}"
         else
             emit "$b" "${GITC}${b}${R}"
@@ -269,6 +272,7 @@ for f in "$cwd/.claude/settings.local.json" "$cwd/.claude/settings.json" \
               | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//')
     [ -n "$advisor" ] && break
 done
+advisor=${advisor//[[:cntrl:]]/}   # read from the repo's .claude/: no terminal escapes
 [ -n "$advisor" ] && emit "advisor $advisor" "${LBL}advisor${R} ${VAL}${advisor}${R}"
 
 if [ -n "$used_pct" ]; then
