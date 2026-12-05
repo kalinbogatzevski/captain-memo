@@ -2,12 +2,14 @@ import { readStdinJson, workerFetch, summarize, resolveProjectId, logHookError, 
 import type { RawObservationEvent } from '../shared/types.ts';
 import { detectBranchSync } from '../worker/branch.ts';
 import { detectOriginAgent } from '../shared/origin-agent.ts';
+import { promptNumberFromTurnId } from './post-tool-use.ts';
 
 interface PreCompactPayload {
   session_id?: string;
   cwd?: string;
   trigger?: string;
   transcript_path?: string;
+  prompt_id?: string;
   [key: string]: unknown;
 }
 
@@ -22,7 +24,7 @@ export async function main(): Promise<void> {
   const event: RawObservationEvent = {
     session_id: payload.session_id ?? 'unknown',
     project_id: resolveProjectId(payload.cwd),
-    prompt_number: 0,
+    prompt_number: promptNumberFromTurnId(payload.prompt_id),   // Claude Code's per-prompt UUID (#1663); 0 without one
     tool_name: 'pre-compact',
     tool_input_summary: '',
     tool_result_summary: summarize(payload, 2000),

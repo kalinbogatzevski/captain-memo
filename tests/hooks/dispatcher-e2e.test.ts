@@ -121,6 +121,28 @@ test('dispatcher → SessionStart pings /health', async () => {
   // contract here.
 });
 
+test('dispatcher → Claude Code PostToolUse and PreCompact group by prompt_id (#1663: every Claude Code event was prompt 0)', async () => {
+  // Claude Code sends no prompt_number and no turn_id, only prompt_id: one UUID per user prompt, on every hook of it.
+  const post = async (promptId: string, cmd: string) => {
+    await runDispatcher('PostToolUse', JSON.stringify({
+      session_id: 'cc-session', prompt_id: promptId, cwd: '/tmp', tool_name: 'Bash',
+      tool_input: { command: cmd }, tool_response: { stdout: 'ok' },
+    }));
+    return received.find((r) => r.path === '/observation/enqueue')?.body.prompt_number as number;
+  };
+  const a1 = await post('f1304e48-9c2e-4d12-aa06-40aff30d5020', 'echo hi');
+  const a2 = await post('f1304e48-9c2e-4d12-aa06-40aff30d5020', 'echo bye');
+  const b = await post('3fa25934-0000-4000-8000-000000000002', 'echo next');
+  expect(a1).toBeGreaterThan(0);
+  expect(a2).toBe(a1);          // one prompt → one group
+  expect(b).not.toBe(a1);       // the next prompt → another
+
+  await runDispatcher('PreCompact', JSON.stringify({ session_id: 'cc-session', prompt_id: '3fa25934-0000-4000-8000-000000000002', cwd: '/tmp', trigger: 'manual' }));
+  expect(received.find((r) => r.path === '/observation/enqueue')?.body).toMatchObject({ source: 'pre-compact', prompt_number: b });
+  await runDispatcher('PreCompact', JSON.stringify({ session_id: 'cc-session', cwd: '/tmp', trigger: 'auto' }));
+  expect(received.find((r) => r.path === '/observation/enqueue')?.body.prompt_number).toBe(0);   // no prompt_id: 0, as before
+});
+
 test('dispatcher → native Codex aliases use Codex semantics and provenance', async () => {
   const prompt = await runDispatcher('CodexUserPromptSubmit', JSON.stringify({
     session_id: 'codex-session', turn_id: 'turn-1', cwd: '/tmp', prompt: 'original prompt',

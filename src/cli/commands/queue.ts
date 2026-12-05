@@ -9,8 +9,9 @@ import { existsSync } from 'fs';
  *  turns the corpus already holds. Each pending row is a real LLM call, so draining them spends money to
  *  produce duplicates.
  *
- *  Dry-run by default. Deletes ONLY rows whose (session_id, prompt_number) is already `done` or already
- *  present on an earlier pending row; never touches anything in flight. */
+ *  Dry-run by default. Deletes ONLY transcript-capture rows (source 'capture:*', not agy, whose pieces share prompt 1) whose (session_id, prompt_number) is
+ *  already `done` or already present on an earlier pending row; never a hook row (one per tool call, so a prompt's rows share
+ *  that key by design), never anything in flight. */
 export async function queueCommand(args: string[]): Promise<number> {
   const sub = args[0];
   if (sub !== 'dedupe' && sub !== 'retry') {

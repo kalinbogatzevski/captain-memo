@@ -10,6 +10,7 @@ interface PostToolUsePayload {
   cwd?: string;
   prompt_number?: number;
   turn_id?: string;
+  prompt_id?: string;
   tool_use_id?: string;
   tool_name?: string;
   tool_input?: unknown;
@@ -39,9 +40,10 @@ const WRITING_TOOLS = new Set([
   'write_file', 'writefile', 'replace', 'replace_file', 'strreplacefile',
 ]);
 
-/** Codex exposes an opaque turn_id rather than a numeric prompt counter. A
- *  deterministic unsigned hash keeps every tool call from one turn grouped
- *  together without persisting hook-local state between processes. */
+/** Codex exposes an opaque turn_id and Claude Code an opaque prompt_id (a UUID per user prompt, on every hook of that prompt;
+ *  2.1.337, captured from real PostToolUse / PreCompact stdin) rather than a numeric prompt counter. A deterministic unsigned
+ *  hash keeps every tool call from one prompt grouped together without persisting hook-local state between processes. It is a
+ *  grouping key, not an ordinal. Until #1663 Claude Code events read neither id and all got 0. */
 export function promptNumberFromTurnId(turnId: string | undefined): number {
   if (!turnId) return 0;
   let hash = 0x811c9dc5;
@@ -103,7 +105,7 @@ export async function main(options: PostToolUseOptions = {}): Promise<void> {
   const event: RawObservationEvent = {
     session_id: payload.session_id ?? 'unknown',
     project_id: resolveProjectId(payload.cwd),
-    prompt_number: payload.prompt_number ?? promptNumberFromTurnId(payload.turn_id),
+    prompt_number: payload.prompt_number ?? promptNumberFromTurnId(payload.turn_id ?? payload.prompt_id),
     tool_name: payload.tool_name,
     tool_input_summary: summarize(payload.tool_input, 1500),
     tool_result_summary: summarize(toolResponse, 1500),

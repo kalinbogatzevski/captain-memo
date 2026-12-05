@@ -7,6 +7,13 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.62.1] — 2026-12-05
+
+### Fixed
+
+- **Claude Code observations are grouped per prompt again.** Claude Code's hooks send `prompt_id` (a UUID per user prompt) and never `prompt_number` or `turn_id`, and the PostToolUse and PreCompact hooks read only those two, so every Claude Code event was recorded as prompt 0: the summariser grouped a session's tool calls by batch instead of by prompt. They now hash `prompt_id` the way Codex's `turn_id` already was. Rows and observations already stored keep their 0.
+- **`captain-memo queue dedupe --apply` no longer deletes unsummarised work.** It now only touches rows a transcript reader enqueued (source `capture:*`). Hook rows (one per tool call, so one prompt's rows share a key) and antigravity's transcript pieces (all numbered 1 by design) are left alone. Before, with every Claude Code row at prompt 0, it would have deleted every pending Claude Code row of a session that already had a finished one.
+
 ## [0.62.0] — 2026-12-05
 
 ### Changed

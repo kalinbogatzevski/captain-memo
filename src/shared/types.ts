@@ -71,7 +71,7 @@ export interface SearchOptions {
 export interface RawObservationEvent {
   session_id: string;
   project_id: string;
-  prompt_number: number;       // 1-based index within the session
+  prompt_number: number;       // groups one prompt's events: a 1-based index (transcript readers), a hash of turn_id / prompt_id (hooks), 0 when unknown
   tool_name: string;
   tool_input_summary: string;  // ≤ 2000 chars; truncate at hook before send
   tool_result_summary: string; // ≤ 2000 chars

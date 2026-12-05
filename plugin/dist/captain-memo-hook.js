@@ -1456,7 +1456,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.62.0",
+    version: "0.62.1",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder. Replaces claude-mem.",
     type: "module",
     private: true,
@@ -3866,7 +3866,7 @@ async function main3(options = {}) {
   const event = {
     session_id: payload.session_id ?? "unknown",
     project_id: resolveProjectId(payload.cwd),
-    prompt_number: payload.prompt_number ?? promptNumberFromTurnId(payload.turn_id),
+    prompt_number: payload.prompt_number ?? promptNumberFromTurnId(payload.turn_id ?? payload.prompt_id),
     tool_name: payload.tool_name,
     tool_input_summary: summarize(payload.tool_input, 1500),
     tool_result_summary: summarize(toolResponse, 1500),
@@ -4333,7 +4333,7 @@ async function main6() {
   const event = {
     session_id: payload.session_id ?? "unknown",
     project_id: resolveProjectId(payload.cwd),
-    prompt_number: 0,
+    prompt_number: promptNumberFromTurnId(payload.prompt_id),
     tool_name: "pre-compact",
     tool_input_summary: "",
     tool_result_summary: summarize(payload, 2000),

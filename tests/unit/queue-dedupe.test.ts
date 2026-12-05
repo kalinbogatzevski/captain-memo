@@ -16,10 +16,10 @@ function q() {
   const dir = mkdtempSync(join(tmpdir(), 'cm-q-'));
   return { queue: new ObservationQueue(join(dir, 'queue.db')), dir };
 }
-const ev = (session: string, prompt: number, ts = 0): RawObservationEvent => ({
+const ev = (session: string, prompt: number, ts = 0, source: string | null = 'capture:codex'): RawObservationEvent => ({
   session_id: session, project_id: 'p', prompt_number: prompt, tool_name: 't',
   tool_input_summary: '', tool_result_summary: '', files_read: [], files_modified: [],
-  ts_epoch: ts, origin_agent: 'codex',
+  ts_epoch: ts, origin_agent: 'codex', ...(source ? { source } : {}),
 });
 
 test('dry run reports what it WOULD delete and changes nothing', () => {
@@ -53,6 +53,24 @@ test('drops a pending row whose turn was ALREADY summarised (status done)', () =
   expect(r.duplicate_of_done).toBe(1);
   expect(queue.pendingCount()).toBe(1);        // only the new turn survives
   queue.close();   // Windows cannot unlink an open file; POSIX can, which hid this
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('NEVER touches hook rows: one row per tool call, so a prompt\'s rows share the key by design (#1663)', () => {
+  const { queue, dir } = q();
+  const done = queue.enqueue(ev('s1', 7, 0, null));     // Claude Code PostToolUse (no source), already summarised
+  queue.takeBatch(10); queue.markDone([done]);
+  queue.enqueue(ev('s1', 7, 1, null));                   // the same prompt's next tool calls
+  queue.enqueue(ev('s1', 7, 2, null));
+  queue.enqueue(ev('s1', 7, 3, 'pre-compact'));
+  queue.enqueue(ev('s2', 9, 0, 'hook:codex'));
+  queue.enqueue(ev('s2', 9, 1, 'hook:codex'));
+  queue.enqueue(ev('s3', 1, 0, 'capture:agy'));               // agy: every piece of a session is prompt 1 by design
+  queue.enqueue(ev('s3', 1, 1, 'capture:agy'));
+  const r = queue.dedupePending({ apply: true });
+  expect(r).toMatchObject({ duplicate_of_done: 0, duplicate_pending: 0 });
+  expect(queue.pendingCount()).toBe(7);
+  queue.close();
   rmSync(dir, { recursive: true, force: true });
 });
 

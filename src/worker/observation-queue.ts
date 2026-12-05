@@ -127,10 +127,15 @@ export class ObservationQueue {
    *  affected install carries tens of thousands of pending rows that re-summarise turns it already has,
    *  and each one is a real LLM call — draining them costs money to produce nothing.
    *
-   *  Identity is (session_id, prompt_number): "1-based index within the session", stable across
+   *  Identity is (session_id, prompt_number): for transcript readers a 1-based index within the session, stable across
    *  re-extracts of an append-only log. Deliberately NOT the whole payload — codex-source seeds its
    *  clock from now() when a session carries no timestamps, so ts_epoch can differ between extracts of
    *  the same turn and payload equality would miss real duplicates.
+   *
+   *  Only rows a transcript reader enqueued (source 'capture:*', agy excepted: its pieces share prompt 1 by design) are candidates. Hook rows (Claude Code, native Codex,
+   *  pre-compact) are one row per tool call, so several rows of one prompt share the key by design: deleting "duplicates"
+   *  there drops real, unsummarised work (#1663: with every Claude Code row at prompt 0, a dry run on the live queue flagged
+   *  every pending row).
    *
    *  Two classes are removed, and nothing else:
    *    1. a pending row whose turn is already `done` — it has been summarised; re-doing it is waste;
@@ -144,16 +149,19 @@ export class ObservationQueue {
   } {
     const apply = opts.apply === true;
     const key = "json_extract(payload,'$.session_id') || '|' || json_extract(payload,'$.prompt_number')";
+    // capture:agy is out too: it numbers every piece of a session 1 on purpose (agy-source.ts, one observation window), so its
+    // pieces 2..N would read as duplicates of piece 1.
+    const captured = "json_extract(payload,'$.source') LIKE 'capture:%' AND json_extract(payload,'$.source') <> 'capture:agy'";
     const pendingBefore = this.pendingCount();
 
     const ofDone = this.db.query(
-      `SELECT id FROM observation_queue WHERE status = 'pending' AND ${key} IN
+      `SELECT id FROM observation_queue WHERE status = 'pending' AND ${captured} AND ${key} IN
          (SELECT ${key} FROM observation_queue WHERE status = 'done')`,
     ).all() as Array<{ id: number }>;
 
     const dupPending = this.db.query(
-      `SELECT id FROM observation_queue WHERE status = 'pending'
-         AND id NOT IN (SELECT MIN(id) FROM observation_queue WHERE status = 'pending' GROUP BY ${key})
+      `SELECT id FROM observation_queue WHERE status = 'pending' AND ${captured}
+         AND id NOT IN (SELECT MIN(id) FROM observation_queue WHERE status = 'pending' AND ${captured} GROUP BY ${key})
          AND id NOT IN (${ofDone.map(r => r.id).join(',') || '-1'})`,
     ).all() as Array<{ id: number }>;
 
