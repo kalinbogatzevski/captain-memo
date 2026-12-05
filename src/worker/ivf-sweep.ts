@@ -4,6 +4,7 @@
 // call — migrate one legacy batch, OR bootstrap once, OR assign one batch of
 // newly-unclustered chunks, OR rebalance one batch of already-clustered ones.
 // Never more than one of those per tick, so cost per call stays predictable.
+// Chunk compaction (VectorStore.compactSlice) is not one of them: the worker runs it on its own tick, between converged slices.
 import {
   targetClusterCount, seedCentroids, miniBatchUpdate, nearestInBatch, isZeroVector, UNCLUSTERED_CLUSTER,
   type IvfConfig, type Centroid,

@@ -3,14 +3,17 @@ import { dirname, join } from 'path';
 import { Database } from 'bun:sqlite';
 import { workerHealth } from '../client.ts';
 import { fmtBytes } from '../../shared/format.ts';
-import { VectorStore, VEC_CHUNK_SIZE, vectorOccupancy, type VectorOccupancy } from '../../worker/vector-store.ts';
-import { DATA_DIR, DEFAULT_WORKER_PORT, META_DB_PATH, VECTOR_DB_DIR } from '../../shared/paths.ts';
+import { VectorStore, VEC_CHUNK_SIZE, VECTOR_JOURNAL_SIZE_LIMIT, setIncrementalAutoVacuum } from '../../worker/vector-store.ts';
+import { DATA_DIR, DEFAULT_WORKER_PORT, META_DB_PATH, QUEUE_DB_PATH, VECTOR_DB_DIR } from '../../shared/paths.ts';
+import { stubDonePayloads } from '../../worker/observation-queue.ts';
 import { isWindows } from '../../shared/platform.ts';
 import { getServiceManager } from '../../services/service-manager/index.ts';
+import { acquireVacuumLock, releaseVacuumLock } from '../../shared/vacuum-lock.ts';
 
 const TARGETS: Array<{ label: string; path: string }> = [
   { label: 'meta.sqlite3', path: META_DB_PATH },
   { label: 'vector-db/embeddings.db', path: join(VECTOR_DB_DIR, 'embeddings.db') },
+  { label: 'queue.db', path: QUEUE_DB_PATH },
 ];
 
 /** Size of a SQLite database AS IT SITS ON DISK — the main file plus its -wal and -shm. A store
@@ -31,27 +34,21 @@ async function workerIsRunning(): Promise<boolean> {
 }
 
 
-/** A vector index already at VEC_CHUNK_SIZE is re-packed once a re-pack would shed at least this share of its chunks
- *  (vectorOccupancy: chunks against denseChunks). Not a fixed fill: a dense index of many small partitions sits well under 1
- *  (the dev store, 469 partitions: 0.90 dense), and a floor on the fill alone would re-pack such a store on every vacuum for nothing.
- *
- *  Dev store, 2026-10-26: 328,578 vectors in 4,944 chunks, 2,863 would do: 42% to shed, 1.04 GB of the 2.5 GB file. The cluster
- *  moves of the IVF rebalance (13-37k a day, 21.8k on average, journal 10-15..10-26) leave holes that only a re-pack refills, ~90 MB
- *  a day; at that rate (an estimate: one new slot per move) a store just re-packed is past 25% again in about a week. 25% keeps a
- *  vacuum run for another reason from a copy of every vector to win back a few percent.
- *
- *  TIME (synthetic, dim 1024, 50k vectors in 70 partitions at 54% fill, on disk, nice 19 + ionice idle, box at load ~10): the re-lay took
- *  86.4 s = 1.73 ms a vector (10k vectors: 1.58 ms), and the VACUUM after it 13.4 s. At the dev store's 328k vectors that is about
- *  9.5 min plus ~1.5 min of VACUUM, the worker down for all of it. */
-export const COMPACT_RECLAIM_AT = 0.25;
+/** Free space a VACUUM needs, as a multiple of the file's LIVE pages ((page_count - freelist_count) x page_size): the rewritten copy
+ *  in a temp file plus the same again in the WAL (2.45 GB here), both held until the checkpoint after it. MEASURED on copies of the
+ *  dev store's vector file (2026-12-05, 450,057 vectors, after compaction: 3.73 GB file, 2.44 GB live): df used rose 4.90 GB during
+ *  the VACUUM = 2.01x live (both auto_vacuum modes), and 4.99 GB = 2.05x in the end-to-end `captain-memo vacuum` rehearsal (a
+ *  shared box, so df includes other writers). 2.2 is ~7% over the larger. Counted against the data dir's file system even when
+ *  SQLITE_TMPDIR / TMPDIR puts the temp copy elsewhere: there it over-asks, the safe side. */
+export const VACUUM_PEAK_FACTOR = 2.2;
 
-/** Free space a re-pack needs, as a multiple of the dense payload (denseChunks x chunk size x dim x 4 bytes). The rebuild is one
- *  transaction: the relay copy is appended to the file (+1x; the old table's pages are only freed at the DROP, and the rebuilt
- *  table's pages go to the WAL first) and the WAL holds the relay and the rebuilt table (+2x) until the checkpoint after the commit.
- *  MEASURED, synthetic 10k vectors dim 1024 (43 MB dense): file system used grew by 131 MB at the commit = 3.07x. 3.5x leaves
- *  ~14% headroom. The VACUUM that follows is a copy of the result in a temp file plus the same again in the WAL, ~2x, so
- *  this is the peak of both. */
-export const COMPACT_PEAK_FACTOR = 3.5;
+/** Whether `free` bytes are enough to VACUUM `db` (VACUUM_PEAK_FACTOR x its live pages), and what it needs. `free` NaN (no figure
+ *  on this platform): room, so the VACUUM runs unchecked as it always did. */
+export function vacuumRoom(db: Database, free: number): { room: boolean; need: number } {
+  const pragma = (p: string) => Object.values(db.query(`PRAGMA ${p}`).get() as Record<string, number>)[0]!;
+  const need = Math.ceil(VACUUM_PEAK_FACTOR * (pragma('page_count') - pragma('freelist_count')) * pragma('page_size'));
+  return { room: !(free < need), need };   // NaN compares false
+}
 
 /** Free bytes on the file system holding `dir`; throws where the platform cannot say. */
 function freeBytesOn(dir: string): number {
@@ -59,76 +56,71 @@ function freeBytesOn(dir: string): number {
   return Number(s.bavail) * Number(s.bsize);
 }
 
-const pctFull = (o: VectorOccupancy) => o.slots > 0 ? Math.round((o.live / o.slots) * 100) : 100;
-const occupancyOf = (path: string): VectorOccupancy | null => {
+/** The partitioned vector table's embedding width, chunk size (null: no chunk_size clause, vec0's 1024) and live rows, or null when this file
+ *  has none (meta.sqlite3) or a shape this code does not recognise. */
+function vectorTable(path: string): { dim: number; chunkSize: number | null; live: number } | null {
   const db = new Database(path, { readonly: true });
-  try { return vectorOccupancy(db); } finally { db.close(); }
-};
+  try {
+    const sql = (db.query(`SELECT sql FROM sqlite_master WHERE type='table' AND name='vec_chunks_p'`).get() as { sql: string } | null)?.sql;
+    const m = sql ? /embedding\s+FLOAT\s*\[\s*(\d+)\s*\]/i.exec(sql) : null;
+    if (!m) return null;
+    const c = /chunk_size\s*=\s*(\d+)/.exec(sql!);
+    let live = 0;
+    try { live = (db.query('SELECT COUNT(*) AS n FROM vec_chunks_p_rowids').get() as { n: number }).n; } catch { /* unknown shadow layout: compactSlice moves nothing */ }
+    return { dim: Number(m[1]), chunkSize: c ? Number(c[1]) : null, live };
+  } finally { db.close(); }
+}
 
-/** Rebuild the partitioned vector table, if this file has one: at the current VEC_CHUNK_SIZE when it was built at another, or at the
- *  same size when it has gone sparse (COMPACT_RECLAIM_AT) and the disk has room for it (COMPACT_PEAK_FACTOR). Returns how many
- *  vectors were moved (0 when there is nothing to do, or it was not done). Opens its own handle and closes it before the caller
- *  opens the file for VACUUM. `freeBytes` is injectable for the test.
+/** Pack the vector index, if this file has one. Built at another chunk size: re-laid at VEC_CHUNK_SIZE (copy out, drop, recreate,
+ *  copy back; chunk_size is fixed at CREATE time). Already at VEC_CHUNK_SIZE: compacted, VectorStore.compactSlice until it moves
+ *  nothing, each slice its own transaction. That replaces the same-size re-pack, which copied every vector twice in ONE
+ *  transaction (past 50 min on the dev store, 2026-12-05). Compaction on a copy of that store (450,057 vectors, 6,905 chunks):
+ *  passes at <16..<64 live rows moved 93,889 rows in 4 passes, 6,905 -> 4,453 chunks, 1.285 GB to the freelist, the same ids and
+ *  distances; the VACUUM after it hands that back. End to end in `captain-memo vacuum` on that copy (nice 19, ionice idle, box at
+ *  load 12-16): the drain moved the same 93,889 rows and freed 3,186 chunks in 307 s, and the 50 queries checked after the VACUUM
+ *  returned the same ids and distances. Null when the file has no vector table.
  *
- *  Failure is reported and swallowed: a chunk-layout re-lay is an optimisation and must never be
- *  the reason a vacuum aborts. A refusal for lack of room is the same: reported, and the vacuum goes on. */
-export function rebuildVectorLayout(path: string, freeBytes: (dir: string) => number = freeBytesOn): number {
-  let probe: Database | null = null;
-  let dim = 0;
-  let before: VectorOccupancy | null = null;
-  try {
-    probe = new Database(path, { readonly: true });
-    const row = probe.query(`SELECT sql FROM sqlite_master WHERE type='table' AND name='vec_chunks_p'`)
-      .get() as { sql: string } | null;
-    if (!row?.sql) return 0;                                     // not the vector db
-    const m = /embedding\s+FLOAT\s*\[\s*(\d+)\s*\]/i.exec(row.sql);
-    if (!m) return 0;                                            // unrecognised shape — leave it alone
-    dim = Number(m[1]);
-    const current = /chunk_size\s*=\s*(\d+)/.exec(row.sql);
-    if (current && Number(current[1]) === VEC_CHUNK_SIZE) {
-      // Already at the right size: only a sparse index is worth a copy of every vector.
-      before = vectorOccupancy(probe);
-      if (!before || before.chunks === 0 || before.denseChunks > before.chunks * (1 - COMPACT_RECLAIM_AT)) return 0;
-      const need = Math.ceil(COMPACT_PEAK_FACTOR * before.denseChunks * VEC_CHUNK_SIZE * dim * 4);
-      let free: number;
-      try { free = freeBytes(dirname(path)); } catch (err) {
-        console.log(`  vector index ${pctFull(before)}% full, NOT re-packed: cannot read the free space (${(err as Error).message}); it needs ${fmtBytes(need)}`);
-        return 0;
-      }
-      // `!(free >= need)`, not `free < need`: a platform whose statfs lacks a field gives NaN, and that must refuse, not pass.
-      if (!(free >= need)) {
-        console.log(`  vector index ${pctFull(before)}% full, NOT re-packed: the rebuild needs ${fmtBytes(need)} free `
-          + `(the relay copy and the rebuilt table, in the file and in the WAL, at once) and ${dirname(path)} has `
-          + (Number.isFinite(free) ? fmtBytes(free) : 'no readable free-space figure'));
-        return 0;
-      }
-      console.log(`  vector index ${pctFull(before)}% full (${before.live.toLocaleString()} vectors in ${before.slots.toLocaleString()} slots, `
-        + `${fmtBytes(before.slots * dim * 4)}): re-packing into ${(before.denseChunks * VEC_CHUNK_SIZE).toLocaleString()} slots ...`);
-    }
-  } catch (err) {
-    console.log(`  (vector chunk re-lay skipped: ${(err as Error).message})`);
-    return 0;
-  } finally {
-    probe?.close();
-  }
+ *  Failure is reported and swallowed: packing is an optimisation and must never be the reason a vacuum aborts. A compaction
+ *  stopped part-way leaves every slice before it committed and the index whole. */
+export function packVectorIndex(path: string): { relaid: number; moved: number; freedChunks: number } | null {
   let store: VectorStore | null = null;
+  const done = { relaid: 0, moved: 0, freedChunks: 0 };
   try {
-    store = new VectorStore({ dbPath: path, dimension: dim });
-    const moved = store.rebuildChunkLayout(VEC_CHUNK_SIZE, before !== null)?.moved ?? 0;
-    store.close(); store = null;
-    const after = before && occupancyOf(path);
-    if (after) console.log(`  vector index re-packed: ${after.live.toLocaleString()} vectors in ${after.slots.toLocaleString()} slots, `
-      + `${pctFull(after)}% full, ${fmtBytes(after.slots * dim * 4)}`);
-    return moved;
+    const t = vectorTable(path);
+    if (!t) return null;
+    store = new VectorStore({ dbPath: path, dimension: t.dim });
+    if (t.chunkSize !== VEC_CHUNK_SIZE) {
+      done.relaid = store.rebuildChunkLayout(VEC_CHUNK_SIZE)?.moved ?? 0;
+      return done;
+    }
+    // Every slice frees the chunks it empties, so the drain ends; the cap is for a layout that would not (a vec0 change).
+    for (let r = store.compactSlice(); r.moved > 0 && done.moved < 2 * t.live; r = store.compactSlice()) {
+      done.moved += r.moved;
+      done.freedChunks += r.freedChunks;
+    }
+    return done;
   } catch (err) {
-    console.log(`  (vector chunk re-lay skipped: ${(err as Error).message})`);
-    return 0;
+    console.log(`  (vector index packing stopped: ${(err as Error).message})`);
+    return done;
   } finally {
     store?.close();
   }
 }
 
+/** #1628: the lock is taken BEFORE the worker is stopped and dropped only after everything else (the worker restart
+ *  included), so no self-heal, auto-update or Restart=always start can open a store mid-vacuum; a worker that does start
+ *  waits in its entrypoint (shared/vacuum-lock.ts). A killed vacuum stops blocking at once: the lock is live only while
+ *  this process is. */
 export async function vacuumCommand(args: string[] = []): Promise<number> {
+  const lock = acquireVacuumLock();
+  if (!lock.ok) {
+    console.error(`Another vacuum is running (pid ${lock.holder.pid}, since ${lock.holder.started_at}).`);
+    return 1;
+  }
+  try { return await vacuumLocked(args); } finally { releaseVacuumLock(); }
+}
+
+async function vacuumLocked(args: string[]): Promise<number> {
   const force = args.includes('--force');
 
   // VACUUM acquires an exclusive write lock — racing with the worker corrupts
@@ -172,9 +164,18 @@ export async function vacuumCommand(args: string[] = []): Promise<number> {
         continue;
       }
       const before = fileSize(t.path);
-      relaidChunks += rebuildVectorLayout(t.path);
+      const t0 = performance.now();
+      const packed = packVectorIndex(t.path);
+      relaidChunks += packed?.relaid ?? 0;
+      if (packed?.moved) {
+        console.log(`  vector index compacted: ${packed.moved.toLocaleString()} vectors moved, ${packed.freedChunks.toLocaleString()} chunks freed `
+          + `(${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+      }
       const db = new Database(t.path);
       try {
+        // Per connection, not stored in the file: with it the WAL is cut back to 64 MiB whenever it restarts, so a checkpoint
+        // that cannot TRUNCATE (below) still does not leave a WAL as large as the file (VECTOR_JOURNAL_SIZE_LIMIT).
+        db.exec(`PRAGMA journal_size_limit = ${VECTOR_JOURNAL_SIZE_LIMIT}`);
         // Checkpoint the WAL first so VACUUM sees the latest state on disk
         // (without this, freed pages held only in WAL frames don't get reclaimed).
         try { db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* not all DBs are WAL */ }
@@ -186,7 +187,27 @@ export async function vacuumCommand(args: string[] = []): Promise<number> {
         // It belongs here rather than in the sweep: chunk_size cannot be altered in place, so the
         // rebuild is copy-out/drop/recreate/copy-back, and that needs the exclusive lock VACUUM has
         // already taken with the worker stopped. Running it under a live worker is not safe.
-        db.exec('VACUUM;');
+        let room = true;
+        if (packed) {
+          let free = NaN;
+          try { free = freeBytesOn(dirname(t.path)); } catch { /* no statfs here: the VACUUM runs unchecked, as it always did */ }
+          const r = vacuumRoom(db, free);
+          room = r.room;
+          const need = r.need;
+          if (!room) {
+            console.log(`  ${t.label} NOT vacuumed: it needs ${fmtBytes(need)} free (its live pages copied to a temp file and again `
+              + `to the WAL) and ${dirname(t.path)} has ${fmtBytes(free)}. The compaction stands; its freed pages stay in the file for new vectors.`);
+          } else {
+            // INCREMENTAL, so the worker hands back what its own compaction frees (incrementalVacuumSlice). It takes effect at this
+            // VACUUM, and every later VACUUM keeps it.
+            setIncrementalAutoVacuum(db);
+          }
+        }
+        if (t.path === QUEUE_DB_PATH) {
+          const n = stubDonePayloads(db);
+          if (n > 0) console.log(`  queue: ${n.toLocaleString()} finished rows trimmed to their dedupe key`);
+        }
+        if (room) db.exec('VACUUM;');
         // And checkpoint AFTER. VACUUM rewrites the entire database, and in WAL mode that rewrite
         // goes THROUGH the WAL — so vacuuming a 730 MB store leaves a ~730 MB -wal beside it and
         // the reported saving is fiction until it drains. Checkpointing before only (which is what
@@ -203,7 +224,7 @@ export async function vacuumCommand(args: string[] = []): Promise<number> {
       if (before > 0 && saved > 0) {
         pct = ` (-${((saved / before) * 100).toFixed(0)}%)`;
       }
-      console.log(`  ${t.label.padEnd(32)} ${fmtBytes(before)} → ${fmtBytes(after)}${pct}`);
+      console.log(`  ${t.label.padEnd(32)} ${fmtBytes(before)} → ${fmtBytes(after)}${pct} (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
     }
   } finally {
     // Always restart the worker if we stopped it — even if VACUUM threw.

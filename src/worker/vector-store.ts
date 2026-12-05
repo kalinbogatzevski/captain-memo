@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { ensureExtensionCapableSqlite, isExtensionLoadingUnsupported, MACOS_SQLITE_REMEDY } from '../shared/sqlite-extensions.ts';
 import * as sqliteVec from 'sqlite-vec';
 import { readPaged } from '../shared/paged-read.ts';
-import { DEFAULT_IVF_CONFIG, defaultSample, nearestCentroids, nearestInBatch, hasDirection, isZeroVector, UNCLUSTERED_CLUSTER, type IvfConfig, type Centroid } from './ivf.ts';
+import { DEFAULT_IVF_CONFIG, defaultSample, nearestCentroids, nearestInBatch, hasDirection, isZeroVector, probeClustersFor, UNCLUSTERED_CLUSTER, type IvfConfig, type Centroid } from './ivf.ts';
 
 export interface VectorStoreOptions {
   dbPath: string;
@@ -55,6 +55,50 @@ export const VEC_CHUNK_SIZE = 128;
  *  (2026-09-30, dev-store copy, measured on the federation line): the longest wait a concurrent write saw was 129 ms (CLI) and 750 ms (worker
  *  sweep, first batch), so 5 s is margin, not a stall anyone should hit. Same value as observations-store.ts. */
 export const VECTOR_BUSY_TIMEOUT_MS = 5_000;
+
+/** The WAL is cut back to this size each time it restarts after a checkpoint. SQLite's default (-1) never shrinks it: the live
+ *  embeddings.db-wal sat at 2.8 GB (2026-12-05) after one large transaction, and a VACUUM leaves one as large as the file. On a
+ *  copy of the dev store (450,057 vectors), a 2.45 GB WAL left by a VACUUM was 64 MiB after the next write with this set.
+ *  Per connection and not persisted in the file, so every opener sets it. */
+export const VECTOR_JOURNAL_SIZE_LIMIT = 64 * 1024 * 1024;
+
+/** compactSlice takes non-tail chunks holding fewer than this many live rows: half a chunk (VEC_CHUNK_SIZE). On a copy of the
+ *  dev store (450,057 vectors, 6,905 chunks, 471 partitions, 2026-12-05) passes at <16, <32, <48 and <64 moved 93,889 rows:
+ *  6,905 -> 4,453 chunks, fill 50.9% -> 79.0%, 1.285 GB to the freelist, the same ids and distances for 250 queries (only
+ *  the order of exact ties moved, 1 query in 250), IVF probe-16 p50/p95 637/1045 -> 386/505 ms. */
+export const COMPACT_BELOW_ROWS = 64;
+
+/** Rows per compactSlice: one transaction, the sweep's batch. MEASURED on a copy of the dev store (2026-12-05, nice 19, box at load
+ *  9-13), 400 slices from the sparsest chunks up: 22,017 rows moved, 1,634 chunks freed, fill 0.509 -> 0.647; the write
+ *  transaction (the lock) 71 ms p50 / 357 p95 / 1,165 max, the whole slice 116 / 471 / 1,602. Then, on the same copy at
+ *  auto_vacuum = INCREMENTAL, 400 more: 25 ms p50 / 159 p95 / 301 max (slice 39 / 196 / 394). One slice a minute is under 1%
+ *  of writer time. Ids, each row's cluster, vec_chunk_meta, the centroids and writeMark were unchanged, and 20 sampled
+ *  queries returned the same ids and distances. With 4 reader processes querying nonstop (a stress run, ~2 slices a second): the
+ *  transaction 137 / 628 / 1,730 ms on the plain file, 97 / 290 / 2,399 ms at INCREMENTAL; 10 of 400 and 31 of 1,478 slices over
+ *  1 s; the readers' own latency did not rise. A third copy drained 0.509 -> 0.700 (no readers, load 4-8): 900 slices,
+ *  113 / 422 / 3,918 ms; the rare multi-second slice is why the tick yields before its vacuum. */
+export const COMPACT_SLICE_ROWS = 64;
+
+/** compactSlice re-reads its candidates when it has used them all or after this long: the read (compactionCandidates) is
+ *  168-246 ms on the 6,905-chunk copy, and a list an hour old only holds chunks that have since got sparser or gone. */
+export const COMPACT_CANDIDATES_TTL_MS = 3_600_000;
+
+/** incrementalVacuumSlice per call. One write transaction; MEASURED on the copy at auto_vacuum = INCREMENTAL (2026-12-05, nice 19,
+ *  box at load 9-11), 5 calls each: 256 pages 24 ms p50 / 131 max, 512 51 / 158, 1,024 187 / 286, 2,048 469 / 563. 256 is the
+ *  largest that held the lock under ~150 ms: 1 MiB a minute, ~1.4 GB a day, about what compaction frees at one slice a minute.
+ *  With 4 readers querying nonstop: 12 / 84 / 763 ms, 16 of 978 calls over 150 ms (the reserve kept each to ~119 pages there). */
+export const INCREMENTAL_VACUUM_MAX_PAGES = 256;
+/** ... and the free pages it leaves for the next inserts to reuse: 32 MiB at the 4 KiB page. */
+export const INCREMENTAL_VACUUM_RESERVE_PAGES = 8_192;
+
+/** Set auto_vacuum = INCREMENTAL, so incrementalVacuumSlice can hand freed pages back while the worker runs. On a file that
+ *  already holds tables it only takes effect at the next VACUUM (offline: 272 s on the 3.73 GB copy of the dev store, +4.9 GB
+ *  of disk at the peak; 390 s for the 2.96 GB left after 400 compaction slices, on a busier box, 2026-12-05); true when that VACUUM is
+ *  still needed. */
+export function setIncrementalAutoVacuum(db: Database): boolean {
+  db.exec('PRAGMA auto_vacuum = INCREMENTAL');
+  return (db.query('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum !== 2;
+}
 
 
 /** How full the partitioned table's chunks are, off its two plain shadow tables: no vec0 extension and no vector is read, so
@@ -180,6 +224,10 @@ export class VectorStore {
   private centroidCache = new Map<string, { fp: string; at: number; own?: boolean; centroids: Centroid[] }>();
   /** Per collection, the rowid of the last row sampleRebalanceVectors returned. */
   private rebalanceCursor = new Map<string, number>();
+  /** live / slots of the partitioned table as of the last refreshFill, or null before the first (probe width: probeClustersFor). */
+  private fill: number | null = null;
+  /** compactSlice's candidates, sparsest first, and how far it has got through them. */
+  private compactCandidates: { at: number; next: number; used: boolean; list: Array<{ chunkId: number; clusterId: number }> } | null = null;
 
   constructor(opts: VectorStoreOptions) {
     // macOS links Bun against Apple's libsqlite3, which is built WITHOUT extension
@@ -188,6 +236,7 @@ export class VectorStore {
     ensureExtensionCapableSqlite();
     this.db = new Database(opts.dbPath, opts.readonly ? { readonly: true } : undefined);
     this.db.exec(`PRAGMA busy_timeout = ${VECTOR_BUSY_TIMEOUT_MS}`);
+    this.db.exec(`PRAGMA journal_size_limit = ${VECTOR_JOURNAL_SIZE_LIMIT}`);
     try {
       sqliteVec.load(this.db);   // the vec0 extension is needed to READ as well as write
     } catch (err) {
@@ -548,7 +597,7 @@ export class VectorStore {
     topK: number,
     centroids: Centroid[],
   ): Promise<VectorQueryResult[]> {
-    const nearest = nearestCentroids(embedding, centroids, this.ivfConfig.probeClusters);
+    const nearest = nearestCentroids(embedding, centroids, probeClustersFor(this.ivfConfig, this.fill));
     const clusterIds = [...nearest.map(c => c.clusterId), UNCLUSTERED];
     const blob = new Uint8Array(new Float32Array(embedding).buffer);
     const placeholders = clusterIds.map(() => '?').join(',');
@@ -1003,12 +1052,13 @@ export class VectorStore {
    *
    * Statements are prepared once and reused (see the class fields) rather than per call.
    */
-  reassignClusterBatch(items: Array<{ chunkId: string; embedding: Float32Array; clusterId: number }>): void {
-    if (items.length === 0) return;
+  reassignClusterBatch(items: Array<{ chunkId: string; embedding: Float32Array; clusterId: number; fromClusterId?: number }>): number {
+    if (items.length === 0) return 0;
     const del = this.reassignDelStmt ??= this.db.query(`DELETE FROM vec_chunks_p WHERE chunk_id = ?`);
     const ins = this.reassignInsStmt ??= this.db.query(
       `INSERT INTO vec_chunks_p (chunk_id, cluster_id, embedding) VALUES (?, ?, ?)`);
-    const sel = this.reassignSelStmt ??= this.db.query(`SELECT embedding FROM vec_chunks_p WHERE chunk_id = ?`);
+    const sel = this.reassignSelStmt ??= this.db.query(`SELECT embedding, cluster_id FROM vec_chunks_p WHERE chunk_id = ?`);
+    let moved = 0;
     const tx = this.db.transaction(() => {
       for (const it of items) {
         const blob = new Uint8Array(it.embedding.buffer, it.embedding.byteOffset, it.embedding.byteLength);
@@ -1021,19 +1071,113 @@ export class VectorStore {
         // the 64 key reads are 8.4-9.0 ms p50 (0.15-0.19 ms/row; p95 26-36 ms) on a transaction that was
         // 30-34 ms p50 without them and is 37-40 ms with; the tail (p95 160-270 ms, the WAL commit) is unchanged.
         // One batch per 60 s sweep tick, so the writer's duty cycle stays under 0.5%.
-        const stored = sel.get(it.chunkId) as { embedding: Uint8Array } | null;
+        // `fromClusterId` (compactSlice): the row must also still sit in that cluster, or a move made since the read is undone.
+        const stored = sel.get(it.chunkId) as { embedding: Uint8Array; cluster_id: number } | null;
         if (!stored || Buffer.compare(stored.embedding, blob) !== 0) continue;
+        if (it.fromClusterId !== undefined && stored.cluster_id !== it.fromClusterId) continue;
         del.run(it.chunkId);
         ins.run(it.chunkId, it.clusterId, blob);
+        moved++;
       }
     });
     tx();
+    return moved;
   }
 
   /** Single-row form, kept for callers that genuinely move one chunk. Delegates so there is one
    *  implementation of the delete+reinsert rule. */
   reassignCluster(chunkId: string, embedding: Float32Array, clusterId: number): void {
     this.reassignClusterBatch([{ chunkId, embedding, clusterId }]);
+  }
+
+  /** Re-pack the index online, one transaction at a time. sqlite-vec 0.1.9 frees a chunk only once ALL its rows are deleted and
+   *  never refills a hole in a chunk that is not its partition's last (inserts go to the last), so the rebalance's moves leave
+   *  every partition sparser for good. Here the live rows of whole sparse chunks (fewer than COMPACT_BELOW_ROWS, sparsest first,
+   *  at most `maxRows` rows) are deleted and re-inserted into the SAME cluster: each chunk empties and is freed, its rows land in
+   *  the partition's last chunk. Never a partition's last chunk (its rows would land back in it), the unclustered or parked
+   *  partitions, or the cluster a split is draining. Only the vec0 table is written: no centroid, hit_count or vec_chunk_meta
+   *  row, so writeMark (and the finders' corpusMark) do not move. The rows are read and written with no await in between, and
+   *  the write skips a row whose embedding or cluster changed since (reassignClusterBatch's guard).
+   *  A layout of the shadow tables this code does not know compacts nothing. */
+  compactSlice(maxRows: number = COMPACT_SLICE_ROWS): { moved: number; freedChunks: number } {
+    const none = { moved: 0, freedChunks: 0 };
+    let c = this.compactCandidates;
+    // Used up: read again at once, unless nothing in it could be compacted (a split's chunks, say): then it waits out the TTL.
+    if (!c || Date.now() - c.at > COMPACT_CANDIDATES_TTL_MS || (c.next >= c.list.length && c.used)) {
+      c = this.compactCandidates = { at: Date.now(), next: 0, used: false, list: this.compactionCandidates() };
+    }
+    if (c.next >= c.list.length) return none;
+    const splitting = new Set((this.db.query('SELECT cluster_id FROM vec_index_split').all() as Array<{ cluster_id: number }>)
+      .map(r => r.cluster_id));
+    const lastQ = this.db.query('SELECT MAX(chunk_id) AS last FROM vec_chunks_p_chunks WHERE partition00 = ?');
+    const idsQ = this.db.query('SELECT id FROM vec_chunks_p_rowids WHERE chunk_id = ?');
+    const taken: number[] = [];
+    const items: Array<{ chunkId: string; embedding: Float32Array; clusterId: number; fromClusterId: number }> = [];
+    for (; c.next < c.list.length; c.next++) {
+      const { chunkId, clusterId } = c.list[c.next]!;
+      // The list may be an hour old: a chunk freed since, or now its partition's last (the last one was freed), is passed over.
+      if (splitting.has(clusterId) || (lastQ.get(clusterId) as { last: number | null }).last === chunkId) continue;
+      const ids = (idsQ.all(chunkId) as Array<{ id: string }>).map(r => r.id);
+      if (ids.length === 0) continue;
+      if (items.length + ids.length > maxRows) {   // whole chunks only: this one leads the next slice (one past maxRows alone is skipped)
+        if (items.length > 0) break;
+        continue;
+      }
+      taken.push(chunkId);
+      for (const r of this.vecRowsById(ids)) {
+        items.push({
+          chunkId: r.chunk_id, clusterId, fromClusterId: clusterId,
+          embedding: new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4),
+        });
+      }
+    }
+    if (items.length === 0) return none;
+    c.used = true;
+    const moved = this.reassignClusterBatch(items);
+    const exists = this.db.query('SELECT 1 FROM vec_chunks_p_chunks WHERE chunk_id = ?');
+    return { moved, freedChunks: taken.filter(id => !exists.get(id)).length };
+  }
+
+  /** Non-last chunks of real clusters with fewer than COMPACT_BELOW_ROWS live rows (popcount of the chunk's validity bitmap),
+   *  sparsest first. Every chunk row is read: 168-246 ms for 6,905 chunks (3,186 candidates), so compactSlice caches the list. */
+  private compactionCandidates(): Array<{ chunkId: number; clusterId: number }> {
+    try {
+      const rows = this.db.query('SELECT chunk_id, partition00 AS p, validity FROM vec_chunks_p_chunks WHERE partition00 >= 0')
+        .all() as Array<{ chunk_id: number; p: number; validity: Uint8Array }>;
+      const last = new Map<number, number>();
+      for (const r of rows) if ((last.get(r.p) ?? -1) < r.chunk_id) last.set(r.p, r.chunk_id);
+      const live = (b: Uint8Array) => { let n = 0; for (let x of b) for (; x; x &= x - 1) n++; return n; };
+      return rows
+        .filter(r => r.chunk_id !== last.get(r.p))
+        .map(r => ({ chunkId: r.chunk_id, clusterId: r.p, n: live(r.validity) }))
+        .filter(r => r.n < COMPACT_BELOW_ROWS)
+        .sort((a, b) => a.n - b.n || a.chunkId - b.chunkId)
+        .map(({ chunkId, clusterId }) => ({ chunkId, clusterId }));
+    } catch { return []; }
+  }
+
+  /** Give at most `maxPages` free pages back to the file system, keeping `reservePages` on the freelist for the next inserts
+   *  (a compaction re-inserts into new chunks). No-op, 0, unless the file is at auto_vacuum = INCREMENTAL (see
+   *  setIncrementalAutoVacuum). Returns the pages released. One write transaction, ~0.1-0.2 ms a page (INCREMENTAL_VACUUM_MAX_PAGES);
+   *  the file itself shrinks at the next checkpoint. */
+  incrementalVacuumSlice(maxPages: number, reservePages: number): number {
+    const pragma = (p: string) => Object.values(this.db.query(`PRAGMA ${p}`).get() as Record<string, number>)[0]!;
+    if (pragma('auto_vacuum') !== 2) return 0;
+    const free = pragma('freelist_count');
+    const n = Math.floor(Math.min(maxPages, free - reservePages));
+    if (n <= 0) return 0;   // incremental_vacuum(0), or below, empties the WHOLE freelist
+    this.db.query(`PRAGMA incremental_vacuum(${n})`).all();
+    return free - pragma('freelist_count');
+  }
+
+  /** Re-read the index's fill (live / slots), which sets the probe width (probeClustersFor). Two counts off the shadow tables,
+   *  never the vec0 table: 55-59 ms warm (242 cold) on the 450k-vector copy, against 790-860 ms for vectorOccupancy. Null, and the plain width, when the layout is unknown. */
+  refreshFill(): number | null {
+    try {
+      const live = (this.db.query('SELECT COUNT(*) AS n FROM vec_chunks_p_rowids').get() as { n: number }).n;
+      const slots = (this.db.query('SELECT COALESCE(SUM(size), 0) AS n FROM vec_chunks_p_chunks').get() as { n: number }).n;
+      return this.fill = slots > 0 ? live / slots : null;
+    } catch { return this.fill = null; }
   }
 
   /**

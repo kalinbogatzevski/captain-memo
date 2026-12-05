@@ -17,6 +17,8 @@ export interface IvfConfig {
   targetPerCluster: number;
   /** Clusters probed per query — the recall/speed knob. */
   probeClusters: number;
+  /** Clusters probed once the index is dense (probeClustersFor). Absent: probeClusters whatever the fill. */
+  denseProbeClusters?: number;
   /** Sweep bounds: vectors processed per slice, ms between slices. Mirrors
    *  Tide's sweep shape exactly. */
   /** Rows per sweep slice.
@@ -78,7 +80,19 @@ export const DEFAULT_IVF_CONFIG: IvfConfig = {
   // embedding, FTS and ranking dominate), so the extra latency is under 4% of what a caller
   // feels while recall gains 8 points. Recall is the reason this index exists — a fast search
   // that drops a relevant memory has failed at the only job it has.
+  //
+  // How full the chunks are moves the cost more than the probe count does: a query scans whole chunks, holes included.
+  // Measured on a copy of the dev store (450,057 vectors, 471 clusters, 2026-12-05), p50 / p95, recall@10 against the exact scan:
+  //
+  //   fill               probe 16           probe 24
+  //   50.9% (as found)   637 / 1045 ms      920 / 1233 ms
+  //   79.0% (compacted)  386 /  505 ms      593 /  747 ms
+  //   recall@10          0.978              0.988
+  //
+  // So a dense index (DENSE_INDEX_FILL) probes 24: more recall, still faster than 16 on the sparse index. A sparse one stays at 16:
+  // 24 there is too close to the 1.5 s the memory hook waits (1,233 ms p95).
   probeClusters: 16,
+  denseProbeClusters: 24,
   sweepBatch: 64,
   // Two cadences, because the sweep has two phases with opposite needs and one interval cannot
   // serve both. Measured: a batch-64 slice costs ~376 ms (167 getUnclusteredChunks + 17
@@ -138,12 +152,26 @@ export function loadIvfConfig(env: Record<string, string | undefined>): IvfConfi
     minCorpusSize: num(env.CAPTAIN_MEMO_IVF_MIN_CORPUS, D.minCorpusSize),
     targetPerCluster: num(env.CAPTAIN_MEMO_IVF_TARGET_PER_CLUSTER, D.targetPerCluster),
     probeClusters: num(env.CAPTAIN_MEMO_IVF_PROBE_CLUSTERS, D.probeClusters),
+    // An explicit probe count is used at every fill.
+    denseProbeClusters: num(env.CAPTAIN_MEMO_IVF_PROBE_CLUSTERS, D.denseProbeClusters ?? D.probeClusters),
     sweepBatch: num(env.CAPTAIN_MEMO_IVF_SWEEP_BATCH, D.sweepBatch),
     sweepIntervalMs: num(env.CAPTAIN_MEMO_IVF_SWEEP_MS, D.sweepIntervalMs),
     buildIntervalMs: num(env.CAPTAIN_MEMO_IVF_BUILD_MS, D.buildIntervalMs),
     minLearningRate: num(env.CAPTAIN_MEMO_IVF_MIN_LEARNING_RATE, D.minLearningRate),
     regrowRatio: num(env.CAPTAIN_MEMO_IVF_REGROW_RATIO, D.regrowRatio),
   };
+}
+
+/** live / slots at or above which an index counts as dense, for its probe width (see DEFAULT_IVF_CONFIG.probeClusters). Compaction
+ *  (VectorStore.compactSlice) took the dev store's copy from 0.509 to 0.790. MEASURED at the switch point on another copy drained to
+ *  it (2026-12-05, 250 queries, k 25, single thread, warm, load 2-8), p50 / p95 / max ms: fill 0.700 probe 16 441 / 578 / 693,
+ *  probe 24 659 / 816 / 963; fill 0.752 probe 24 599 / 747 / 855; the undrained 0.509 right after, probe 16 596 / 818 / 962 and
+ *  probe 24 891 / 1152 / 1465 (63 queries over 1 s). So 24 at 0.70 costs what 16 costs today, with none over 1 s. */
+export const DENSE_INDEX_FILL = 0.7;
+
+/** Clusters to probe at this fill (VectorStore.refreshFill; null before the first read): denseProbeClusters once dense. */
+export function probeClustersFor(cfg: IvfConfig, fill: number | null): number {
+  return fill !== null && fill >= DENSE_INDEX_FILL ? cfg.denseProbeClusters ?? cfg.probeClusters : cfg.probeClusters;
 }
 
 /** How many clusters a collection of this size should have. Never less than 1. */

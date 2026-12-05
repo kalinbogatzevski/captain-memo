@@ -1,6 +1,7 @@
 import { readStdinJson, writeStdout, workerFetch, logHookError, logWorkerFailure, resolveProjectId, isMainModule, absoluteClaimFiles } from './shared.ts';
 import { DEFAULT_HOOK_TIMEOUT_MS, ENV_HOOK_TIMEOUT_MS, DEFAULT_WORKER_PORT } from '../shared/paths.ts';
 import type { EnvelopePayload } from '../shared/types.ts';
+import { readVacuumLock, VACUUM_PAUSED_LINE } from '../shared/vacuum-lock.ts';
 import { parseHomeworkPrompt, homeworkFiledLine, type HomeworkItem } from '../worker/homework.ts';
 import { readTransition } from '../shared/worker-transition.ts';
 
@@ -140,7 +141,11 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
     // or a broken service manager. TTL-bounded, so this can log a handful of times at most.
     logHookError('UserPromptSubmit', new Error(`worker is ${transition.phase} — skipping the reclaim`));
   }
-  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== '1' && !transition) {
+  // A live `captain-memo vacuum` (#1628): the worker is down on purpose. This reclaim is what restarted it mid-vacuum
+  // twice on 5 Dec 2026 (00:29:28 and 00:47:02 local), each into a "database is locked" crash loop. One plain line, no reclaim.
+  const vacuum = result.ok || transition ? null : readVacuumLock();
+  if (vacuum) logHookError('UserPromptSubmit', new Error(`${VACUUM_PAUSED_LINE} (pid ${vacuum.pid}) — skipping the reclaim`));
+  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== '1' && !transition && !vacuum) {
     try {
       const { acquireHealLock, releaseHealLock } = await import('../shared/worker-heal-lock.ts');
       if (acquireHealLock()) {

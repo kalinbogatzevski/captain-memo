@@ -14,6 +14,7 @@ import { runAutoUpdate, rollbackTo, isUpdateCheckDue, updateCheckIntervalFromEnv
 import { markTransition, clearTransition } from '../shared/worker-transition.ts';
 import { restartWorker } from '../shared/worker-control.ts';
 import { acquireHealLock, releaseHealLock } from '../shared/worker-heal-lock.ts';
+import { readVacuumLock } from '../shared/vacuum-lock.ts';
 import { probeHealthOnce, readWorkerInstance } from '../shared/worker-health-probe.ts';
 import { hookEntryPath, logHookError } from './shared.ts';
 
@@ -123,6 +124,9 @@ function readStampState(now: number = Date.now()): { intervalMs: number; stamp: 
  *  fast-forwards (see worker/self-updater.ts for the gates), apply it, restart the worker onto it, and roll back if it
  *  does not come up. Never throws. Every other caller sees `{kind:'none'}` at the cost of one stat and one small read. */
 export async function runAutoUpdatePass(o: AutoUpdateOptions): Promise<AutoUpdateOutcome> {
+  // A live `captain-memo vacuum` (#1628): the restart would land a worker that waits out the vacuum, read here as a release
+  // that did not boot (rollback + skipped release). SessionStart runs this pass with the worker down, so check, before the stamp.
+  if (readVacuumLock()) return { kind: 'none' };
   let wroteTransition = false;   // did WE leave a breadcrumb that must not outlive a failed restart?
   const readInstance = o.readInstance ?? ((p: number) => readWorkerInstance(p, 1500));
   try {

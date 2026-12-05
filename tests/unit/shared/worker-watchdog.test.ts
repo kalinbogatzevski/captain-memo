@@ -54,3 +54,10 @@ test('reclaim ran but worker still down → reclaimed with healthy:false (so the
   const out = await runWorkerWatchdog(d);
   expect(out).toMatchObject({ action: 'reclaimed', healthy: false });
 });
+
+test('vacuum running → skipped, never reclaims (#1628)', async () => {
+  const d = deps({ healthy: false, vacuumRunning: () => true });
+  const out = await runWorkerWatchdog(d);
+  expect(out).toEqual({ action: 'skipped', reason: 'vacuum' });
+  expect(d._calls).toEqual([]);
+});

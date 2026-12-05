@@ -61,3 +61,16 @@ test('start failure is reported, lock still released', async () => {
   expect(out).toMatchObject({ action: 'failed', reason: 'unreachable' });
   expect(d._calls).toEqual(['release']);
 });
+
+test('vacuum running → skipped, never starts the worker or takes the heal lock (#1628)', async () => {
+  const d = deps({ version: null, vacuumRunning: () => true, acquireLock: () => { throw new Error('must not lock'); } });
+  const out = await ensureWorkerHealthy(d);
+  expect(out).toEqual({ action: 'skipped', reason: 'vacuum' });
+  expect(d._calls).toEqual([]);
+});
+
+test('vacuum lock gone (dead holder) → the heal starts the worker as before', async () => {
+  const d = deps({ version: null, vacuumRunning: () => false });
+  expect((await ensureWorkerHealthy(d)).action).toBe('started');
+  expect(d._calls).toEqual(['start', 'release']);
+});

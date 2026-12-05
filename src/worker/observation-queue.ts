@@ -36,6 +36,24 @@ export interface ObservationQueueRow {
   created_at_epoch: number;
 }
 
+/** What a finished row keeps of its payload: the dedupe key (dedupePending) and nothing else. A done row's payload is read by
+ *  nothing else in production (takeBatch / pendingForSession read pending and processing rows; pruneDone, doneCount and the
+ *  maintenance CLI read status and epochs; backups leave queue.db out), and a whole tool input and result in each one made the
+ *  queue the dev store's third-largest file (133,789 done rows, 440 MB, 2026-12-05). json_object keeps a missing field as null,
+ *  so the key reads exactly as before. MEASURED on a copy of the dev queue (2026-12-05, 143,003 done rows, 438 MB, box loaded by
+ *  a parallel copy job): markDone of 20 rows 1.45 / 14.1 / 58.6 ms p50/p95/max before, 1.74 / 86.4 / 148 ms with the stub (it frees
+ *  the payloads' overflow pages); one call per summarised batch, each behind an LLM call of seconds, so far under the writer's
+ *  25%. stubDonePayloads: 141,003 rows in 27.6 s (offline, worker stopped), then 0 rows in 2.0 s; VACUUM after it 3.7 s,
+ *  438 MB -> 32 MB, integrity ok. dedupePending's dry run gave the same counts before, during and after. */
+export const DONE_PAYLOAD_STUB =
+  "json_object('session_id', json_extract(payload, '$.session_id'), 'prompt_number', json_extract(payload, '$.prompt_number'))";
+
+/** Stub every done row still carrying a full payload (rows finished before markDone stubbed them). For `captain-memo vacuum`,
+ *  with the worker stopped, just before the VACUUM that hands the space back. Returns the rows rewritten. */
+export function stubDonePayloads(db: Database): number {
+  return Number(db.query(`UPDATE observation_queue SET payload = ${DONE_PAYLOAD_STUB} WHERE status = 'done' AND payload <> ${DONE_PAYLOAD_STUB}`).run().changes ?? 0);
+}
+
 export class ObservationQueue {
   private db: Database;
 
@@ -215,7 +233,7 @@ export class ObservationQueue {
     this.db
       .query(
         `UPDATE observation_queue
-         SET status = 'done', processed_at_epoch = ?
+         SET status = 'done', processed_at_epoch = ?, payload = ${DONE_PAYLOAD_STUB}
          WHERE id IN (${placeholders})`
       )
       .run(now, ...ids);

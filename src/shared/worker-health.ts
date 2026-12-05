@@ -6,7 +6,7 @@ import { compareSemver } from './self-update.ts';
 
 export type WorkerHealthOutcome =
   | { action: 'none'; reason: 'healthy' }
-  | { action: 'skipped'; reason: 'lock-held' }
+  | { action: 'skipped'; reason: 'lock-held' | 'vacuum' }
   | { action: 'started'; reason: 'unreachable'; healthy: boolean }
   | { action: 'restarted'; reason: 'stale'; fromVersion: string; toVersion: string; healthy: boolean }
   | { action: 'failed'; reason: 'unreachable' | 'stale'; error: string };
@@ -19,6 +19,8 @@ export interface EnsureDeps {
   /** Acquire the heal lock; true if acquired, false if another session holds it. */
   acquireLock: () => boolean;
   releaseLock: () => void;
+  /** True while `captain-memo vacuum` holds the data dir (shared/vacuum-lock.ts): never start or restart then (#1628). */
+  vacuumRunning?: () => boolean;
   /** Start the worker via the OS supervisor. */
   start: () => Promise<void>;
   /** Graceful restart (stop+start) via the OS supervisor. */
@@ -38,6 +40,9 @@ export async function ensureWorkerHealthy(deps: EnsureDeps): Promise<WorkerHealt
   if (version !== null && compareSemver(version, deps.diskVersion) >= 0) {
     return { action: 'none', reason: 'healthy' };
   }
+
+  // The worker is down on purpose: a start now crash-loops on "database is locked" and races the vacuum.
+  if (deps.vacuumRunning?.()) return { action: 'skipped', reason: 'vacuum' };
 
   // Acting requires the lock; if another session is already healing, defer.
   if (!deps.acquireLock()) {

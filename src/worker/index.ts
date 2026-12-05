@@ -15,7 +15,7 @@ import { dispatchTool, TOOLS } from '../mcp-server.ts';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { VectorStore, cosineFromL2 } from './vector-store.ts';
+import { VectorStore, cosineFromL2, INCREMENTAL_VACUUM_MAX_PAGES, INCREMENTAL_VACUUM_RESERVE_PAGES } from './vector-store.ts';
 import { HybridSearcher } from './search.ts';
 import { IngestPipeline, isUnembeddableChunk } from './ingest.ts';
 import { writeMemory, type WriteMemoryDeps, type RememberInput } from './memory-writer.ts';
@@ -1537,7 +1537,37 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   // cfg.enabled — see runIvfSweepSlice.
   let ivfSweepTimer: ReturnType<typeof setTimeout> | null = null;
   let ivfSweepPromise: Promise<unknown> | null = null;
+  let ivfCompactTimer: ReturnType<typeof setTimeout> | null = null;
+  let ivfStopping = false;   // set by stop(): a sweep slice settling during the drain must not re-arm either timer
+  // The probe width follows the index's fill (probeClustersFor): read at start and hourly in every engine (the readers search
+  // too), never on a request. On a copy of the 450k-vector dev store: 242 ms cold (this first one), 55-59 ms warm.
+  vector.refreshFill();
+  const ivfFillTimer = setInterval(() => vector.refreshFill(), 3_600_000);
   if (!opts.readOnly) {
+    // Chunk compaction (VectorStore.compactSlice), then giving back what it freed (incrementalVacuumSlice): its OWN bounded unit,
+    // half a converged interval after each converged sweep slice, never inside one. The sweep's timer already shows up in the
+    // journal: 28 'writer blocked' stalls in the two days to 2026-12-05, 1.5 s p50 / 4.7 s p95 / 10.8 s max, so a compaction in
+    // the same tick would lengthen exactly those. Nothing while the index is building (the build moves rows anyway), and it never
+    // sets `building`, so the sweep keeps its slow cadence. It yields between the slice and the vacuum: with 4 readers querying
+    // nonstop on a copy their maxima were 2.4 s and 0.76 s, back to back too close to the 5 s heartbeat (health-heartbeat.ts).
+    // ponytail: one slice a minute works through the dev store's ~94k-row backlog in ~24 h; a faster cadence while candidates
+    // remain is the upgrade if that matters.
+    const scheduleIvfCompact = (): void => {
+      if (ivfCompactTimer || ivfStopping) return;
+      ivfCompactTimer = setTimeout(async () => {
+        ivfCompactTimer = null;
+        try {
+          const t0 = performance.now();
+          const r = vector.compactSlice();
+          await new Promise<void>((res) => setImmediate(res));
+          if (ivfStopping) return;   // stop() began while we yielded: the store is about to close
+          const pages = vector.incrementalVacuumSlice(INCREMENTAL_VACUUM_MAX_PAGES, INCREMENTAL_VACUUM_RESERVE_PAGES);
+          if (r.moved > 0 || pages > 0) {
+            console.error(`[ivf-compact] moved=${r.moved} freedChunks=${r.freedChunks} vacuumedPages=${pages} ms=${Math.round(performance.now() - t0)}`);
+          }
+        } catch (err) { console.error('[ivf-compact] ERROR', err); }
+      }, ivfConfig.sweepIntervalMs / 2);
+    };
     // Self-scheduling rather than setInterval, because the right cadence depends on which phase
     // the sweep is in and only the slice that just ran knows. While there is still work to assign
     // it runs at buildIntervalMs; once converged — nothing left but rebalancing, which never ends
@@ -1547,6 +1577,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     // This also removes the need for the in-flight guard the interval version needed: the next
     // slice is only scheduled once the previous one has settled.
     const scheduleIvfSweep = (delayMs: number): void => {
+      if (ivfStopping) return;
       ivfSweepTimer = setTimeout(() => {
         const sliceStart = performance.now();
         ivfSweepPromise = runIvfSweepSlice({
@@ -1593,6 +1624,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
           .then(building => {
             ivfSweepPromise = null;
             scheduleIvfSweep(nextSweepDelayMs(building, performance.now() - sliceStart, ivfConfig));
+            if (!building) scheduleIvfCompact();
           });
       }, delayMs);
     };
@@ -4055,8 +4087,10 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     if (pluginHealTimer) clearInterval(pluginHealTimer);
     if (pluginHealFirst) clearTimeout(pluginHealFirst);
     orphanSweepStopping = true;
+    ivfStopping = true;
     if (tideSweepTimer) clearInterval(tideSweepTimer);
     if (ivfSweepTimer) clearTimeout(ivfSweepTimer);
+    clearInterval(ivfFillTimer);
     if (qmDedupTimer) clearInterval(qmDedupTimer);
     if (qmSupersedeTimer) clearInterval(qmSupersedeTimer);
     clearInterval(resumeTimer);
@@ -4078,6 +4112,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
       processBatchPromise, tideSweepPromise, ivfSweepPromise, captureGate.pending(), qmDedupPromise, qmSupersedePromise, promotionPromise,
       orphanSweepPromise,
     ].filter((p): p is Promise<unknown> => p != null));
+    if (ivfCompactTimer) clearTimeout(ivfCompactTimer);   // after the drain: a sweep slice settling in it schedules one
     await Promise.allSettled(watchers.map((watcher) => watcher.close()));
     if (obsQueue) obsQueue.close();
     if (obsStore) obsStore.close();
@@ -4598,6 +4633,9 @@ export async function runWorkerCli(): Promise<void> {
   // DATA_DIR holds the secret-bearing meta DB → owner-only traversal (0700). Best-effort; never blocks
   // boot. (The meta DB file itself is additionally chmod'd 0600 in startWorker.)
   chmodSecret(DATA_DIR, 0o700);
+  // #1628: a running `captain-memo vacuum` owns every store. Wait it out (polling, logged once) instead of opening one:
+  // Restart=always and every self-heal can start us mid-vacuum, and opening a store then crash-loops on "database is locked".
+  await (await import('../shared/vacuum-lock.ts')).waitWhileVacuumRuns((l) => console.error(`[worker] ${l}`));
 
   // "I am coming up" — from here until the port is open this worker is unreachable but ALIVE, and a
   // hook that finds no HTTP must wait rather than hard-kill it mid-boot (see shared/worker-transition.ts).

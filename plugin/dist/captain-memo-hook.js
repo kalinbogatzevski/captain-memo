@@ -691,9 +691,50 @@ var init_shared2 = __esm(() => {
   WORKER_BASE = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
 });
 
+// src/shared/vacuum-lock.ts
+import { openSync, closeSync, readFileSync as readFileSync4, unlinkSync, writeSync } from "fs";
+import { hostname } from "os";
+import { join as join5 } from "path";
+function procStart(pid) {
+  try {
+    const s = readFileSync4(`/proc/${pid}/stat`, "utf-8");
+    const v = Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function vacuumPidAlive(pid, start) {
+  if (pid === process.pid)
+    return true;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if (e.code === "ESRCH")
+      return false;
+  }
+  if (start === undefined)
+    return true;
+  const now = procStart(pid);
+  return now === null || now === start;
+}
+function readVacuumLock(path = VACUUM_LOCK_PATH, alive = vacuumPidAlive) {
+  try {
+    const l = JSON.parse(readFileSync4(path, "utf-8"));
+    return Number.isInteger(l.pid) && l.pid > 0 && l.host === hostname() && alive(l.pid, l.start ?? undefined) ? l : null;
+  } catch {
+    return null;
+  }
+}
+var VACUUM_LOCK_PATH, VACUUM_PAUSED_LINE = "memory paused: maintenance (vacuum) running";
+var init_vacuum_lock = __esm(() => {
+  init_paths();
+  VACUUM_LOCK_PATH = join5(DATA_DIR, ".vacuum.lock");
+});
+
 // src/shared/worker-transition.ts
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync4, readdirSync as readdirSync2, renameSync as renameSync3, statSync as statSync4, unlinkSync, writeFileSync as writeFileSync3 } from "fs";
-import { dirname as dirname3, join as join5 } from "path";
+import { mkdirSync as mkdirSync4, readFileSync as readFileSync5, readdirSync as readdirSync2, renameSync as renameSync3, statSync as statSync4, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "fs";
+import { dirname as dirname3, join as join6 } from "path";
 function markTransition(t, path = TRANSITION_PATH, now = Date.now()) {
   try {
     const live = readTransition(path, now);
@@ -714,7 +755,7 @@ function markTransition(t, path = TRANSITION_PATH, now = Date.now()) {
 }
 function readTransition(path = TRANSITION_PATH, now = Date.now()) {
   try {
-    const t = JSON.parse(readFileSync4(path, "utf-8"));
+    const t = JSON.parse(readFileSync5(path, "utf-8"));
     if (t.phase !== "booting" && t.phase !== "updating")
       return null;
     if (!Number.isFinite(t.ts) || Math.abs(now - t.ts) > TRANSITION_TTL_MS)
@@ -726,11 +767,11 @@ function readTransition(path = TRANSITION_PATH, now = Date.now()) {
 }
 function clearTransition(path = TRANSITION_PATH) {
   try {
-    unlinkSync(path);
+    unlinkSync2(path);
   } catch {}
 }
 function degradedPath(sessionId, dataDir) {
-  return join5(dataDir, `${DEGRADED_PREFIX}${sessionId.replace(/[^a-zA-Z0-9_-]/g, "")}`);
+  return join6(dataDir, `${DEGRADED_PREFIX}${sessionId.replace(/[^a-zA-Z0-9_-]/g, "")}`);
 }
 function markSessionDegraded(sessionId, dataDir = DATA_DIR) {
   if (!sessionId)
@@ -742,10 +783,10 @@ function markSessionDegraded(sessionId, dataDir = DATA_DIR) {
     for (const f of readdirSync2(dataDir)) {
       if (!f.startsWith(DEGRADED_PREFIX))
         continue;
-      const p = join5(dataDir, f);
+      const p = join6(dataDir, f);
       try {
         if (now - statSync4(p).mtimeMs > DEGRADED_MAX_AGE_MS)
-          unlinkSync(p);
+          unlinkSync2(p);
       } catch {}
     }
     return true;
@@ -759,7 +800,7 @@ function consumeSessionDegraded(sessionId, dataDir = DATA_DIR) {
   try {
     const p = degradedPath(sessionId, dataDir);
     statSync4(p);
-    unlinkSync(p);
+    unlinkSync2(p);
     return true;
   } catch {
     return false;
@@ -768,28 +809,28 @@ function consumeSessionDegraded(sessionId, dataDir = DATA_DIR) {
 var TRANSITION_PATH, TRANSITION_TTL_MS = 120000, DEGRADED_PREFIX = ".degraded-", DEGRADED_MAX_AGE_MS;
 var init_worker_transition = __esm(() => {
   init_paths();
-  TRANSITION_PATH = join5(DATA_DIR, ".worker-transition");
+  TRANSITION_PATH = join6(DATA_DIR, ".worker-transition");
   DEGRADED_MAX_AGE_MS = 24 * 60 * 60000;
 });
 
 // src/shared/worker-heal-lock.ts
-import { openSync, closeSync, readFileSync as readFileSync5, unlinkSync as unlinkSync2, writeSync } from "fs";
-import { join as join6 } from "path";
+import { openSync as openSync2, closeSync as closeSync2, readFileSync as readFileSync6, unlinkSync as unlinkSync3, writeSync as writeSync2 } from "fs";
+import { join as join7 } from "path";
 function acquireHealLock(lockPath = HEAL_LOCK_PATH, now = Date.now()) {
   try {
-    const fd = openSync(lockPath, "wx");
-    writeSync(fd, String(now));
-    closeSync(fd);
+    const fd = openSync2(lockPath, "wx");
+    writeSync2(fd, String(now));
+    closeSync2(fd);
     return true;
   } catch {
     try {
-      const stamp = Number(readFileSync5(lockPath, "utf-8").trim());
+      const stamp = Number(readFileSync6(lockPath, "utf-8").trim());
       const age = now - (Number.isFinite(stamp) ? stamp : 0);
       if (age > HEAL_LOCK_TTL_MS) {
-        unlinkSync2(lockPath);
-        const fd = openSync(lockPath, "wx");
-        writeSync(fd, String(now));
-        closeSync(fd);
+        unlinkSync3(lockPath);
+        const fd = openSync2(lockPath, "wx");
+        writeSync2(fd, String(now));
+        closeSync2(fd);
         return true;
       }
     } catch {}
@@ -798,13 +839,13 @@ function acquireHealLock(lockPath = HEAL_LOCK_PATH, now = Date.now()) {
 }
 function releaseHealLock(lockPath = HEAL_LOCK_PATH) {
   try {
-    unlinkSync2(lockPath);
+    unlinkSync3(lockPath);
   } catch {}
 }
 var HEAL_LOCK_PATH, HEAL_LOCK_TTL_MS = 20000;
 var init_worker_heal_lock = __esm(() => {
   init_paths();
-  HEAL_LOCK_PATH = join6(DATA_DIR, ".worker-heal.lock");
+  HEAL_LOCK_PATH = join7(DATA_DIR, ".worker-heal.lock");
 });
 
 // src/shared/worker-health-probe.ts
@@ -878,9 +919,9 @@ var init_worker_health_probe = __esm(() => {
 });
 
 // src/services/service-manager/systemd.ts
-import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync6, rmSync, writeFileSync as writeFileSync4 } from "fs";
+import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync7, rmSync, writeFileSync as writeFileSync4 } from "fs";
 import { homedir as homedir4 } from "os";
-import { join as join7, resolve as resolve3 } from "path";
+import { join as join8, resolve as resolve3 } from "path";
 import { spawnSync as spawnSync2 } from "child_process";
 function unitName(name) {
   return name.endsWith(".service") ? name : `${name}.service`;
@@ -888,9 +929,9 @@ function unitName(name) {
 function templateFor(name) {
   const bare = name.replace(/\.service$/, "");
   if (bare === "captain-memo-embed") {
-    return join7(REPO_ROOT, "services/embed/systemd/captain-memo-embed.user.service");
+    return join8(REPO_ROOT, "services/embed/systemd/captain-memo-embed.user.service");
   }
-  return join7(REPO_ROOT, "services/worker/systemd/captain-memo-worker.user.service");
+  return join8(REPO_ROOT, "services/worker/systemd/captain-memo-worker.user.service");
 }
 function systemctl(args) {
   const userR = spawnSync2("systemctl", ["--user", ...args], { encoding: "utf-8", timeout: 1e4 });
@@ -909,10 +950,10 @@ class SystemdServiceManager {
     if (!existsSync5(tpl))
       throw new Error(`missing systemd unit template: ${tpl}`);
     const bun = spec.exec[0] ?? "bun";
-    const unit = readFileSync6(tpl, "utf-8").replaceAll("__INSTALL_DIR__", spec.workingDir).replaceAll("__ENV_FILE__", spec.envFile ?? "").replaceAll("__BUN__", bun);
+    const unit = readFileSync7(tpl, "utf-8").replaceAll("__INSTALL_DIR__", spec.workingDir).replaceAll("__ENV_FILE__", spec.envFile ?? "").replaceAll("__BUN__", bun);
     if (!existsSync5(USER_SYSTEMD_DIR))
       mkdirSync5(USER_SYSTEMD_DIR, { recursive: true });
-    writeFileSync4(join7(USER_SYSTEMD_DIR, unitName(spec.name)), unit, { mode: 420 });
+    writeFileSync4(join8(USER_SYSTEMD_DIR, unitName(spec.name)), unit, { mode: 420 });
     systemctl(["daemon-reload"]);
     if (spec.autostart)
       systemctl(["enable", unitName(spec.name)]);
@@ -921,7 +962,7 @@ class SystemdServiceManager {
   async remove(name) {
     systemctl(["stop", unitName(name)]);
     systemctl(["disable", unitName(name)]);
-    const unitPath = join7(USER_SYSTEMD_DIR, unitName(name));
+    const unitPath = join8(USER_SYSTEMD_DIR, unitName(name));
     if (existsSync5(unitPath))
       rmSync(unitPath, { force: true });
     systemctl(["daemon-reload"]);
@@ -985,13 +1026,13 @@ var init_systemd = __esm(() => {
   init_paths();
   init_worker_auth();
   REPO_ROOT = resolve3(import.meta.dir, "../../..");
-  USER_SYSTEMD_DIR = join7(homedir4(), ".config/systemd/user");
+  USER_SYSTEMD_DIR = join8(homedir4(), ".config/systemd/user");
 });
 
 // src/services/service-manager/launchd.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync7, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "fs";
+import { existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "fs";
 import { homedir as homedir5, userInfo } from "os";
-import { join as join8, resolve as resolve4 } from "path";
+import { join as join9, resolve as resolve4 } from "path";
 import { spawnSync as spawnSync3 } from "child_process";
 function bareName(name) {
   return name.replace(/\.service$/, "");
@@ -1000,7 +1041,7 @@ function labelFor(name) {
   return `com.captainmemo.${bareName(name).replace(/^captain-memo-/, "")}`;
 }
 function plistPath(name) {
-  return join8(LAUNCH_AGENTS_DIR, `${labelFor(name)}.plist`);
+  return join9(LAUNCH_AGENTS_DIR, `${labelFor(name)}.plist`);
 }
 function domainTarget(name) {
   const uid = typeof process.getuid === "function" ? process.getuid() : userInfo().uid;
@@ -1009,9 +1050,9 @@ function domainTarget(name) {
 function templateFor2(name) {
   const bare = bareName(name);
   if (bare === "captain-memo-embed") {
-    return join8(REPO_ROOT2, "services/embed/launchd/captain-memo-embed.plist");
+    return join9(REPO_ROOT2, "services/embed/launchd/captain-memo-embed.plist");
   }
-  return join8(REPO_ROOT2, "services/worker/launchd/captain-memo-worker.plist");
+  return join9(REPO_ROOT2, "services/worker/launchd/captain-memo-worker.plist");
 }
 function xmlEscape(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -1056,7 +1097,7 @@ class LaunchdServiceManager {
     const tpl = templateFor2(spec.name);
     if (!existsSync6(tpl))
       throw new Error(`missing launchd plist template: ${tpl}`);
-    const plist = renderPlist(spec, readFileSync7(tpl, "utf-8"));
+    const plist = renderPlist(spec, readFileSync8(tpl, "utf-8"));
     if (!existsSync6(LAUNCH_AGENTS_DIR))
       mkdirSync6(LAUNCH_AGENTS_DIR, { recursive: true });
     const logDir = spec.logDir || DEFAULT_LOG_DIR;
@@ -1150,14 +1191,14 @@ var init_launchd = __esm(() => {
   init_paths();
   init_worker_auth();
   REPO_ROOT2 = resolve4(import.meta.dir, "../../..");
-  LAUNCH_AGENTS_DIR = join8(homedir5(), "Library/LaunchAgents");
+  LAUNCH_AGENTS_DIR = join9(homedir5(), "Library/LaunchAgents");
   DEFAULT_LOG_DIR = LOGS_DIR;
 });
 
 // src/services/service-manager/windows-scheduled-task.ts
 import { writeFileSync as writeFileSync6, rmSync as rmSync3 } from "fs";
 import { tmpdir } from "os";
-import { join as join9 } from "path";
+import { join as join10 } from "path";
 function psSingleQuote(value) {
   return `'${value.replaceAll("'", "''")}'`;
 }
@@ -1308,7 +1349,7 @@ function toTaskXmlBuffer(xml) {
 class WindowsScheduledTaskServiceManager {
   async install(spec) {
     const xml = buildTaskXml(spec);
-    const xmlPath = join9(tmpdir(), `captain-memo-task-${spec.name}-${process.pid}-${Date.now()}.xml`);
+    const xmlPath = join10(tmpdir(), `captain-memo-task-${spec.name}-${process.pid}-${Date.now()}.xml`);
     writeFileSync6(xmlPath, toTaskXmlBuffer(xml));
     try {
       const r = await runSchtasks(["/Create", "/TN", spec.name, "/XML", xmlPath, "/F"]);
@@ -1415,7 +1456,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.61.0",
+    version: "0.62.0",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder. Replaces claude-mem.",
     type: "module",
     private: true,
@@ -1496,8 +1537,8 @@ var init_version = __esm(() => {
 });
 
 // src/shared/self-update.ts
-import { mkdirSync as mkdirSync7, readFileSync as readFileSync8, writeFileSync as writeFileSync7, renameSync as renameSync4 } from "fs";
-import { join as join10 } from "path";
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync9, writeFileSync as writeFileSync7, renameSync as renameSync4 } from "fs";
+import { join as join11 } from "path";
 function compareSemver(a, b) {
   const parse = (v) => v.replace(/^v/i, "").split("+")[0].split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
   const pa = parse(a);
@@ -1558,11 +1599,11 @@ function formatRollbackBanner(from, attempted, rolledBack) {
 `);
 }
 function markerPath(dataDir) {
-  return join10(dataDir, MARKER_FILENAME);
+  return join11(dataDir, MARKER_FILENAME);
 }
 function readMarker(dataDir) {
   try {
-    const raw = readFileSync8(markerPath(dataDir), "utf-8").trim();
+    const raw = readFileSync9(markerPath(dataDir), "utf-8").trim();
     return raw.length > 0 ? raw : null;
   } catch {
     return null;
@@ -1734,11 +1775,11 @@ var init_self_updater = __esm(() => {
 });
 
 // src/hooks/auto-update.ts
-import { mkdirSync as mkdirSync8, readFileSync as readFileSync9, rmSync as rmSync4, statSync as statSync5, writeFileSync as writeFileSync8 } from "fs";
-import { join as join11 } from "path";
+import { mkdirSync as mkdirSync8, readFileSync as readFileSync10, rmSync as rmSync4, statSync as statSync5, writeFileSync as writeFileSync8 } from "fs";
+import { join as join12 } from "path";
 function readPkgField(dir, field) {
   try {
-    return JSON.parse(readFileSync9(join11(dir, "package.json"), "utf-8"))[field] ?? null;
+    return JSON.parse(readFileSync10(join12(dir, "package.json"), "utf-8"))[field] ?? null;
   } catch {
     return null;
   }
@@ -1772,7 +1813,7 @@ function recordUnshownOutcome(out) {
 function takeUnshownOutcome(version = VERSION) {
   let raw;
   try {
-    raw = readFileSync9(UNSHOWN_OUTCOME_FILE, "utf-8");
+    raw = readFileSync10(UNSHOWN_OUTCOME_FILE, "utf-8");
   } catch {
     return null;
   }
@@ -1788,7 +1829,7 @@ function takeUnshownOutcome(version = VERSION) {
 }
 function readSkippedRelease() {
   try {
-    return readFileSync9(SKIPPED_RELEASE_FILE, "utf-8").trim() || null;
+    return readFileSync10(SKIPPED_RELEASE_FILE, "utf-8").trim() || null;
   } catch {
     return null;
   }
@@ -1799,11 +1840,13 @@ function readStampState(now = Date.now()) {
   let stamp = { delayMs: null, failures: 0 };
   try {
     lastCheck = statSync5(UPDATE_STAMP).mtimeMs;
-    stamp = parseUpdateStamp(readFileSync9(UPDATE_STAMP, "utf-8"));
+    stamp = parseUpdateStamp(readFileSync10(UPDATE_STAMP, "utf-8"));
   } catch {}
   return { intervalMs, stamp, due: isUpdateCheckDue(lastCheck, now, stamp.delayMs ?? intervalMs) };
 }
 async function runAutoUpdatePass(o) {
+  if (readVacuumLock())
+    return { kind: "none" };
   let wroteTransition = false;
   const readInstance = o.readInstance ?? ((p) => readWorkerInstance(p, 1500));
   try {
@@ -1940,19 +1983,20 @@ var init_auto_update = __esm(() => {
   init_worker_transition();
   init_worker_control();
   init_worker_heal_lock();
+  init_vacuum_lock();
   init_worker_health_probe();
   init_shared2();
-  AUTO_UPDATE_LOCK = join11(DATA_DIR, ".auto-update.lock");
-  UPDATE_STAMP = join11(DATA_DIR, ".last-update-check");
-  SKIPPED_RELEASE_FILE = join11(DATA_DIR, ".auto-update-skip");
-  UNSHOWN_OUTCOME_FILE = join11(DATA_DIR, ".auto-update-unshown");
-  UPDATE_SPAWN_LOCK = join11(DATA_DIR, ".auto-update-spawn.lock");
+  AUTO_UPDATE_LOCK = join12(DATA_DIR, ".auto-update.lock");
+  UPDATE_STAMP = join12(DATA_DIR, ".last-update-check");
+  SKIPPED_RELEASE_FILE = join12(DATA_DIR, ".auto-update-skip");
+  UNSHOWN_OUTCOME_FILE = join12(DATA_DIR, ".auto-update-unshown");
+  UPDATE_SPAWN_LOCK = join12(DATA_DIR, ".auto-update-spawn.lock");
 });
 
 // src/shared/plugin-cache.ts
-import { existsSync as existsSync9, readFileSync as readFileSync12, readdirSync as readdirSync4, statSync as statSync6 } from "fs";
+import { existsSync as existsSync9, readFileSync as readFileSync13, readdirSync as readdirSync4, statSync as statSync6 } from "fs";
 import { homedir as homedir8 } from "os";
-import { join as join15 } from "path";
+import { join as join16 } from "path";
 function normalizePath(p) {
   return p.replace(/\\/g, "/").replace(/\/+$/, "");
 }
@@ -1982,7 +2026,7 @@ function parseInstalledPaths(json) {
 }
 function readPluginManifest(root) {
   try {
-    const m = JSON.parse(readFileSync12(join15(root, ".claude-plugin", "plugin.json"), "utf-8"));
+    const m = JSON.parse(readFileSync13(join16(root, ".claude-plugin", "plugin.json"), "utf-8"));
     if (typeof m.name !== "string")
       return null;
     return { name: m.name, version: typeof m.version === "string" ? m.version : null };
@@ -1992,29 +2036,29 @@ function readPluginManifest(root) {
 }
 function readInstalledPaths(file = INSTALLED_PLUGINS_PATH) {
   try {
-    return parseInstalledPaths(readFileSync12(file, "utf-8"));
+    return parseInstalledPaths(readFileSync13(file, "utf-8"));
   } catch {
     return null;
   }
 }
 var CACHE_ROOT, INSTALLED_PLUGINS_PATH;
 var init_plugin_cache = __esm(() => {
-  CACHE_ROOT = join15(homedir8(), ".claude", "plugins", "cache");
-  INSTALLED_PLUGINS_PATH = join15(homedir8(), ".claude", "plugins", "installed_plugins.json");
+  CACHE_ROOT = join16(homedir8(), ".claude", "plugins", "cache");
+  INSTALLED_PLUGINS_PATH = join16(homedir8(), ".claude", "plugins", "installed_plugins.json");
 });
 
 // src/cli/plugin-cache-refresh.ts
 import { spawnSync as spawnSync4 } from "child_process";
-import { existsSync as existsSync10, mkdirSync as mkdirSync9, readFileSync as readFileSync13, readdirSync as readdirSync5, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync9, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
 import { homedir as homedir9 } from "os";
-import { join as join16, delimiter, isAbsolute as isAbsolute3 } from "path";
+import { join as join17, delimiter, isAbsolute as isAbsolute3 } from "path";
 function marketplacePointsAtCheckout(repoRoot, home = homedir9()) {
   return marketplaceState(repoRoot, home) === "ours";
 }
 function marketplaceState(repoRoot, home = homedir9()) {
   try {
-    const file = join16(home, ".claude", "plugins", "known_marketplaces.json");
-    const parsed = JSON.parse(readFileSync13(file, "utf-8"));
+    const file = join17(home, ".claude", "plugins", "known_marketplaces.json");
+    const parsed = JSON.parse(readFileSync14(file, "utf-8"));
     const entry = parsed["captain-memo"];
     if (!entry)
       return "absent";
@@ -2030,14 +2074,14 @@ function findClaudeBinary(home = homedir9()) {
   if (onPath && isAbsolute3(onPath))
     return onPath;
   const exe = process.platform === "win32" ? "claude.exe" : "claude";
-  for (const p of [join16(home, ".local", "bin", exe), join16(home, ".claude", "local", exe), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
+  for (const p of [join17(home, ".local", "bin", exe), join17(home, ".claude", "local", exe), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
     if (existsSync10(p))
       return p;
   }
   return null;
 }
 function activeCachedVersion(home = homedir9(), runningVersion) {
-  const installed = readInstalledPaths(join16(home, ".claude", "plugins", "installed_plugins.json"));
+  const installed = readInstalledPaths(join17(home, ".claude", "plugins", "installed_plugins.json"));
   if (installed === null)
     return null;
   let first = null;
@@ -2081,7 +2125,7 @@ var REPO_ROOT3, CACHE_REFRESH_LOCK = ".plugin-cache-refresh.lock";
 var init_plugin_cache_refresh = __esm(() => {
   init_plugin_cache();
   init_paths();
-  REPO_ROOT3 = join16(import.meta.dir, "..", "..");
+  REPO_ROOT3 = join17(import.meta.dir, "..", "..");
 });
 
 // src/shared/vscode-paths.ts
@@ -2099,27 +2143,27 @@ var init_vscode_paths = __esm(() => {
 
 // src/shared/kimi-home.ts
 import { homedir as homedir10 } from "os";
-import { join as join17 } from "path";
+import { join as join18 } from "path";
 function kimiCodeHomeDir(home = homedir10(), env = process.env) {
-  return env.KIMI_CODE_HOME || join17(home, ".kimi-code");
+  return env.KIMI_CODE_HOME || join18(home, ".kimi-code");
 }
 var init_kimi_home = () => {};
 
 // src/shared/codex-home.ts
 import { homedir as homedir11 } from "os";
-import { join as join18 } from "path";
+import { join as join19 } from "path";
 function codexHomeDir(home = homedir11(), env = process.env) {
-  return env.CODEX_HOME || join18(home, ".codex");
+  return env.CODEX_HOME || join19(home, ".codex");
 }
 var init_codex_home = () => {};
 
 // src/cli/skill-refresh.ts
 import { existsSync as existsSync11, copyFileSync as copyFileSync2 } from "fs";
-import { join as join19 } from "path";
+import { join as join20 } from "path";
 function resolveMemoSkillSource(base = import.meta.dir) {
   return [
-    join19(base, "..", "..", "skills", "captain-memo", "SKILL.md"),
-    join19(base, "..", "portable", "captain-memo", "SKILL.md")
+    join20(base, "..", "..", "skills", "captain-memo", "SKILL.md"),
+    join20(base, "..", "portable", "captain-memo", "SKILL.md")
   ].find((p) => existsSync11(p)) ?? null;
 }
 function refreshMemoSkills(source, home, deps = {}) {
@@ -2129,9 +2173,9 @@ function refreshMemoSkills(source, home, deps = {}) {
     return [];
   const refreshed = [];
   const dests = new Set([
-    ...[...MEMO_SKILL_RELPATHS, ...VSCODE_SKILL_RELPATHS].map((rel) => join19(home, ...rel.split("/"))),
-    join19(kimiCodeHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md"),
-    join19(codexHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md")
+    ...[...MEMO_SKILL_RELPATHS, ...VSCODE_SKILL_RELPATHS].map((rel) => join20(home, ...rel.split("/"))),
+    join20(kimiCodeHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md"),
+    join20(codexHomeDir(home, deps.env), "skills", "captain-memo", "SKILL.md")
   ]);
   for (const dest of dests) {
     if (!exists(dest))
@@ -2220,6 +2264,7 @@ init_paths();
 // src/hooks/user-prompt-submit.ts
 init_shared2();
 init_paths();
+init_vacuum_lock();
 
 // src/worker/homework.ts
 var HOMEWORK_DONE_KEEP_MS = 7 * 24 * 3600000;
@@ -2334,7 +2379,10 @@ async function main(options = {}) {
   if (transition) {
     logHookError("UserPromptSubmit", new Error(`worker is ${transition.phase} \u2014 skipping the reclaim`));
   }
-  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== "1" && !transition) {
+  const vacuum = result.ok || transition ? null : readVacuumLock();
+  if (vacuum)
+    logHookError("UserPromptSubmit", new Error(`${VACUUM_PAUSED_LINE} (pid ${vacuum.pid}) \u2014 skipping the reclaim`));
+  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== "1" && !transition && !vacuum) {
     try {
       await Promise.resolve().then(() => init_worker_heal_lock());
       if (acquireHealLock()) {
@@ -2392,7 +2440,7 @@ if (isMainModule(import.meta)) {
 
 // src/hooks/session-start.ts
 init_shared2();
-import { join as join20 } from "path";
+import { join as join21 } from "path";
 import { homedir as homedir12 } from "os";
 
 // src/hooks/local-articles.ts
@@ -2422,15 +2470,15 @@ var LOCAL_ARTICLES = [
 `);
 
 // src/shared/claude-account-pick.ts
-import { existsSync as existsSync7, readdirSync as readdirSync3, readFileSync as readFileSync10 } from "fs";
+import { existsSync as existsSync7, readdirSync as readdirSync3, readFileSync as readFileSync11 } from "fs";
 import { homedir as homedir6 } from "os";
-import { join as join13, resolve as resolve6 } from "path";
+import { join as join14, resolve as resolve6 } from "path";
 
 // src/shared/claude-accounts.ts
-import { basename as basename2, join as join12, resolve as resolve5 } from "path";
+import { basename as basename2, join as join13, resolve as resolve5 } from "path";
 var CLAUDE_ACCOUNT_RE = /^\.claude(-[A-Za-z0-9_][A-Za-z0-9_.-]{0,39})?$/;
 function claudeAccounts(env, homeEntries) {
-  return homeEntries.filter((n) => CLAUDE_ACCOUNT_RE.test(n) && (n === ".claude" || env.exists(join12(env.home, n, ".credentials.json")) || env.exists(join12(env.home, n, ".claude.json")))).sort();
+  return homeEntries.filter((n) => CLAUDE_ACCOUNT_RE.test(n) && (n === ".claude" || env.exists(join13(env.home, n, ".credentials.json")) || env.exists(join13(env.home, n, ".claude.json")))).sort();
 }
 
 // src/shared/claude-account-pick.ts
@@ -2442,7 +2490,7 @@ function hostClaudeAccountEnv(home = homedir6()) {
   return {
     env: { home, env: process.env, readFile: (p) => {
       try {
-        return readFileSync10(p, "utf8");
+        return readFileSync11(p, "utf8");
       } catch {
         return null;
       }
@@ -2462,7 +2510,7 @@ function claudeAccountUsage(env, account) {
     return null;
   let j = null;
   try {
-    j = rec(JSON.parse(env.readFile(join13(env.home, account, "rate-limits.json")) ?? "null"));
+    j = rec(JSON.parse(env.readFile(join14(env.home, account, "rate-limits.json")) ?? "null"));
   } catch {
     return null;
   }
@@ -2497,7 +2545,7 @@ var WEEK_S = 7 * 86400;
 var ACCOUNT_STALE_S = 30 * 60;
 function pickableClaudeAccounts(env, homeEntries, nowMs, platform = process.platform) {
   return claudeAccounts(env, homeEntries).filter((a) => {
-    const s = claudeCredsFreshness(env, join13(env.home, a, ".credentials.json"), nowMs);
+    const s = claudeCredsFreshness(env, join14(env.home, a, ".credentials.json"), nowMs);
     return s === "usable" || s === "signed_out" && platform === "darwin";
   });
 }
@@ -2524,9 +2572,9 @@ init_version();
 init_self_update();
 
 // src/shared/windows-shim.ts
-import { existsSync as existsSync8, readFileSync as readFileSync11 } from "fs";
+import { existsSync as existsSync8, readFileSync as readFileSync12 } from "fs";
 import { homedir as homedir7 } from "os";
-import { join as join14 } from "path";
+import { join as join15 } from "path";
 
 // src/shared/platform.ts
 var isWindows = process.platform === "win32";
@@ -2535,7 +2583,7 @@ var isLinux = process.platform === "linux";
 
 // src/shared/windows-shim.ts
 function windowsCliShimPath(env = process.env, home = homedir7()) {
-  return join14(env.LOCALAPPDATA ?? join14(home, "AppData", "Local"), "captain-memo", "bin", "captain-memo.cmd");
+  return join15(env.LOCALAPPDATA ?? join15(home, "AppData", "Local"), "captain-memo", "bin", "captain-memo.cmd");
 }
 var WINDOWS_SHIM_FIX = "bun src\\cli\\index.ts install --yes   (run it from the captain-memo checkout; `captain-memo doctor` cannot start while the shim is stale, use `bun src\\cli\\index.ts doctor` there)";
 function windowsShimState(body, exists = existsSync8) {
@@ -2554,7 +2602,7 @@ function staleWindowsShimNotice(path = isWindows ? windowsCliShimPath() : null, 
     return null;
   let body;
   try {
-    body = readFileSync11(path, "utf-8");
+    body = readFileSync12(path, "utf-8");
   } catch {
     return null;
   }
@@ -2585,6 +2633,8 @@ async function ensureWorkerHealthy(deps) {
   if (version !== null && compareSemver(version, deps.diskVersion) >= 0) {
     return { action: "none", reason: "healthy" };
   }
+  if (deps.vacuumRunning?.())
+    return { action: "skipped", reason: "vacuum" };
   if (!deps.acquireLock()) {
     return { action: "skipped", reason: "lock-held" };
   }
@@ -2619,6 +2669,7 @@ init_worker_transition();
 init_worker_control();
 init_worker_health_probe();
 init_worker_heal_lock();
+init_vacuum_lock();
 function fmtNum(n) {
   return n.toLocaleString("en-US");
 }
@@ -2818,6 +2869,7 @@ async function main2() {
     running = stats.ok && !!stats.body;
   }
   const inTransition = running ? null : transition;
+  const vacuum = running || inTransition ? null : readVacuumLock();
   const stale = !updatedThisSession && !transition && running && !!stats.body && stats.body.version !== undefined && compareSemver(VERSION, stats.body.version) > 0;
   if (!selfHealOff && !inTransition && (!running || stale)) {
     try {
@@ -2830,6 +2882,7 @@ async function main2() {
         probeVersion: async () => running ? stats.body.version ?? null : null,
         acquireLock: () => acquireHealLock(),
         releaseLock: () => releaseHealLock(),
+        vacuumRunning: () => vacuum !== null,
         start: () => restartWorker(sm, WORKER, { port }),
         restart: () => restartWorker(sm, WORKER, { port, graceful: true }),
         waitHealthy: async () => {
@@ -2845,7 +2898,7 @@ async function main2() {
           return false;
         }
       });
-      if (outcome.action === "skipped") {
+      if (outcome.action === "skipped" && outcome.reason === "lock-held") {
         await new Promise((res) => setTimeout(res, 1500));
         stats = await probeStats();
       } else if (outcome.action === "failed") {
@@ -2859,7 +2912,7 @@ async function main2() {
   }
   try {
     await Promise.resolve().then(() => init_plugin_cache_refresh());
-    const lock = join20(DATA_DIR, CACHE_REFRESH_LOCK);
+    const lock = join21(DATA_DIR, CACHE_REFRESH_LOCK);
     if (acquireHealLock(lock)) {
       try {
         const r = refreshPluginCacheIfStale(VERSION);
@@ -2906,6 +2959,13 @@ ${banner}` : banner;
       continue: true,
       ...articles,
       systemMessage: withNotice(formatBusyBanner())
+    }));
+  } else if (vacuum) {
+    markSessionDegraded(payload.session_id ?? "");
+    writeStdout(JSON.stringify({
+      continue: true,
+      ...articles,
+      systemMessage: withNotice(`\u2693 Captain Memo \u2014 ${VACUUM_PAUSED_LINE} (pid ${vacuum.pid} since ${vacuum.started_at}); it resumes by itself.`)
     }));
   } else if (inTransition) {
     const willAnnounce = markSessionDegraded(payload.session_id ?? "");
@@ -3235,10 +3295,10 @@ function parseWrittenPaths(command, cwd, shell = "posix") {
 }
 
 // src/hooks/deploy-guard.ts
-import { resolve as resolve8, basename as basename3, dirname as dirname4, join as join21, relative } from "path";
+import { resolve as resolve8, basename as basename3, dirname as dirname4, join as join22, relative } from "path";
 import { createHash } from "crypto";
 import { homedir as homedir13 } from "os";
-import { existsSync as existsSync12, statSync as statSync7, readFileSync as readFileSync14, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
+import { existsSync as existsSync12, statSync as statSync7, readFileSync as readFileSync15, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
 import { spawnSync as spawnSync5 } from "child_process";
 init_paths();
 init_branch();
@@ -3454,7 +3514,7 @@ function parseTransfers(command, cwd, isDir = defaultIsDir) {
               if (!r || !r.path || r.path.includes("*") || src.includes("$"))
                 continue;
               const destAbs = resolve8(dir, tilde(destTok));
-              const local = destTok.endsWith("/") || destTok === "." || isDir(destAbs) ? join21(destAbs, basename3(r.path)) : destAbs;
+              const local = destTok.endsWith("/") || destTok === "." || isDir(destAbs) ? join22(destAbs, basename3(r.path)) : destAbs;
               downloads.push({ local, userhost: r.userhost, path: r.path, sshArgs: [...sshArgs] });
             }
           }
@@ -3555,7 +3615,7 @@ function localMd5(p) {
     const st = statSync7(p);
     if (!st.isFile() || st.size > MAX_HASH_BYTES)
       return null;
-    return md5Of(readFileSync14(p));
+    return md5Of(readFileSync15(p));
   } catch {
     return null;
   }
@@ -3596,7 +3656,7 @@ function committedMd5s(file, remotePath, cwd) {
     if (rel.startsWith("..") && remotePath && cwd) {
       root = detectRepoRootSync(cwd);
       const parts = remotePath.split("/").filter(Boolean);
-      const i = root ? parts.findIndex((_, k) => existsSync12(join21(root, ...parts.slice(k)))) : -1;
+      const i = root ? parts.findIndex((_, k) => existsSync12(join22(root, ...parts.slice(k)))) : -1;
       rel = i >= 0 ? parts.slice(i).join("/") : "..";
     }
     if (!root || rel.startsWith(".."))
@@ -3635,10 +3695,10 @@ function committedMd5s(file, remotePath, cwd) {
   } catch {}
   return out;
 }
-var baseFile = (sid) => join21(process.env.CAPTAIN_MEMO_DATA_DIR ?? DATA_DIR, "deploy-base", `${sid.replace(/[^A-Za-z0-9_.-]/g, "_")}.json`);
+var baseFile = (sid) => join22(process.env.CAPTAIN_MEMO_DATA_DIR ?? DATA_DIR, "deploy-base", `${sid.replace(/[^A-Za-z0-9_.-]/g, "_")}.json`);
 function readBaselines(sid) {
   try {
-    return JSON.parse(readFileSync14(baseFile(sid), "utf-8"));
+    return JSON.parse(readFileSync15(baseFile(sid), "utf-8"));
   } catch {
     return {};
   }
@@ -3888,7 +3948,7 @@ function globsOverlap(aGlobs, bGlobs) {
 }
 
 // src/shared/ai-process.ts
-import { readFileSync as readFileSync15 } from "fs";
+import { readFileSync as readFileSync16 } from "fs";
 import { spawnSync as spawnSync6 } from "child_process";
 import { basename as basename4 } from "path";
 import { dlopen, FFIType } from "bun:ffi";
@@ -4010,12 +4070,12 @@ function aiProcessPid(agents, start = process.ppid, root = "/proc", platform = p
   let pid = start;
   for (let i = 0;i < MAX_DEPTH && pid > 1; i++) {
     try {
-      const comm = readFileSync15(`${root}/${pid}/comm`, "utf8").trim();
-      const argv = readFileSync15(`${root}/${pid}/cmdline`, "utf8").split("\x00");
+      const comm = readFileSync16(`${root}/${pid}/comm`, "utf8").trim();
+      const argv = readFileSync16(`${root}/${pid}/cmdline`, "utf8").split("\x00");
       const script = argv.slice(1).find((a) => a !== "" && !a.startsWith("-"));
       if (agents.some((a) => comm === a || name(argv[0]) === a || name(script) === a))
         return pid;
-      const stat = readFileSync15(`${root}/${pid}/stat`, "utf8");
+      const stat = readFileSync16(`${root}/${pid}/stat`, "utf8");
       pid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
     } catch {
       return;

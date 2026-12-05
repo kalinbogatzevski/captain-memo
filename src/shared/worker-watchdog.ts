@@ -13,7 +13,7 @@
 
 export type WatchdogOutcome =
   | { action: 'none'; reason: 'healthy' }
-  | { action: 'skipped'; reason: 'lock-held' }
+  | { action: 'skipped'; reason: 'lock-held' | 'vacuum' }
   | { action: 'reclaimed'; healthy: boolean }
   | { action: 'failed'; error: string };
 
@@ -23,6 +23,8 @@ export interface WatchdogDeps {
   /** Shared heal lock — false if a hook/another watchdog is already healing. */
   acquireLock: () => boolean;
   releaseLock: () => void;
+  /** True while `captain-memo vacuum` holds the data dir (shared/vacuum-lock.ts): never reclaim then (#1628). */
+  vacuumRunning?: () => boolean;
   /** Force-reclaim (hard-kill the port owner) then start the worker. */
   reclaim: () => Promise<void>;
   /** Wait (bounded) until the worker answers again; true if it came back. */
@@ -34,6 +36,8 @@ export async function runWorkerWatchdog(deps: WatchdogDeps): Promise<WatchdogOut
   // cheap probe first and bail before touching the lock so we never contend with
   // a real heal in progress.
   if (await deps.probeHealthy()) return { action: 'none', reason: 'healthy' };
+
+  if (deps.vacuumRunning?.()) return { action: 'skipped', reason: 'vacuum' };
 
   // Acting requires the lock; if a hook self-heal (or another watchdog tick) is
   // already on it, defer rather than double-reclaim.

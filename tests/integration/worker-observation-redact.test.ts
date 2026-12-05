@@ -80,9 +80,9 @@ for (const [sender, make] of Object.entries(SENDERS)) {
     const res = await enqueue(make(`before ${GITLAB} between password=${PASSWORD} after`));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: 1, queued: true });   // the response shape is unchanged
+    const row = queued()[0]! as unknown as RawObservationEvent;   // before flush: a finished row keeps only its dedupe key
     await flush();
 
-    const row = queued()[0]! as unknown as RawObservationEvent;
     expect(summarized).toHaveLength(1);
     for (const text of [row.tool_input_summary + row.tool_result_summary, summarized[0]!.tool_input_summary + summarized[0]!.tool_result_summary]) {
       expect(text).not.toContain(GITLAB);

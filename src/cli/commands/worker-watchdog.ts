@@ -18,6 +18,7 @@ import { acquireHealLock, releaseHealLock } from '../../shared/worker-heal-lock.
 import { getServiceManager } from '../../services/service-manager/index.ts';
 import { probeHealthOnce, probeHealthyWithRetries, probeWorkerAlive } from '../../shared/worker-health-probe.ts';
 import { readTransition } from '../../shared/worker-transition.ts';
+import { readVacuumLock, VACUUM_PAUSED_LINE } from '../../shared/vacuum-lock.ts';
 
 const WORKER = 'captain-memo-worker';
 
@@ -56,6 +57,7 @@ export async function workerWatchdogCommand(_args: string[]): Promise<number> {
       probeHealthy: () => probeHealthyWithRetries(() => probeWorkerAlive(port)),
       acquireLock: () => acquireHealLock(),
       releaseLock: () => releaseHealLock(),
+      vacuumRunning: () => readVacuumLock() !== null,
       // No graceful: a worker that failed /health won't answer /shutdown either.
       reclaim: () => restartWorker(sm, WORKER, { port }),
       waitHealthy: async () => {
@@ -67,7 +69,9 @@ export async function workerWatchdogCommand(_args: string[]): Promise<number> {
         return false;
       },
     });
-    if (outcome.action === 'reclaimed') {
+    if (outcome.action === 'skipped' && outcome.reason === 'vacuum') {
+      logWatchdog(`${VACUUM_PAUSED_LINE} - skipping reclaim`);
+    } else if (outcome.action === 'reclaimed') {
       logWatchdog(`worker was unreachable - reclaimed + restarted (healthy=${outcome.healthy})`);
     } else if (outcome.action === 'failed') {
       logWatchdog(`worker was unreachable - reclaim FAILED: ${outcome.error}`);

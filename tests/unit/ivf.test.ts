@@ -1,7 +1,7 @@
 // tests/unit/ivf.test.ts
 import { test, expect } from 'bun:test';
 import {
-  DEFAULT_IVF_CONFIG, loadIvfConfig, targetClusterCount,
+  DEFAULT_IVF_CONFIG, loadIvfConfig, targetClusterCount, probeClustersFor, DENSE_INDEX_FILL,
   nearestCentroid, nearestCentroids, miniBatchUpdate, nearestInBatch, seedCentroids, defaultSample, RANK_GROUP,
   type Centroid,
 } from '../../src/worker/ivf.ts';
@@ -9,6 +9,17 @@ import {
 test('loadIvfConfig — defaults when env is empty', () => {
   const cfg = loadIvfConfig({});
   expect(cfg).toEqual(DEFAULT_IVF_CONFIG);
+});
+
+test('probeClustersFor — 24 once the index is dense, 16 below it or before the fill is known; an explicit count wins', () => {
+  expect(probeClustersFor(DEFAULT_IVF_CONFIG, null)).toBe(16);                     // not read yet: never slower than before
+  expect(probeClustersFor(DEFAULT_IVF_CONFIG, 0.509)).toBe(16);                    // the dev store as found
+  expect(probeClustersFor(DEFAULT_IVF_CONFIG, DENSE_INDEX_FILL)).toBe(24);
+  expect(probeClustersFor(DEFAULT_IVF_CONFIG, 0.79)).toBe(24);                     // compacted
+  const pinned = loadIvfConfig({ CAPTAIN_MEMO_IVF_PROBE_CLUSTERS: '7' });
+  expect([probeClustersFor(pinned, null), probeClustersFor(pinned, 0.9)]).toEqual([7, 7]);
+  const { denseProbeClusters: _, ...flat } = DEFAULT_IVF_CONFIG;
+  expect(probeClustersFor(flat, 0.9)).toBe(16);                                     // no dense width: the plain one
 });
 
 test('loadIvfConfig — on unless explicitly switched off with 0', () => {

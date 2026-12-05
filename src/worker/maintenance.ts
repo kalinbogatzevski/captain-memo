@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { ensureExtensionCapableSqlite } from '../shared/sqlite-extensions.ts';
 import * as sqliteVec from 'sqlite-vec';
-import { VECTOR_BUSY_TIMEOUT_MS } from './vector-store.ts';
+import { VECTOR_BUSY_TIMEOUT_MS, VECTOR_JOURNAL_SIZE_LIMIT } from './vector-store.ts';
 import { isMemoryFilePath } from './ingest.ts';
 
 /** Housekeeping for the on-disk stores.
@@ -205,6 +205,7 @@ export function openVectorDbForMaintenance(dbPath: string): Database {
   // As the worker's own connection (vector-store.ts). At the default FULL every commit fsyncs the WAL, and
   // that fsync was ~35-45 ms of each ~50 ms delete transaction, all of it with the write lock held.
   db.exec('PRAGMA synchronous = NORMAL');
+  db.exec(`PRAGMA journal_size_limit = ${VECTOR_JOURNAL_SIZE_LIMIT}`);   // as every vector opener: a large delete leaves no file-sized WAL
   sqliteVec.load(db);
   return db;
 }

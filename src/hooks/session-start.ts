@@ -15,6 +15,7 @@ import { readTransition, markSessionDegraded, type WorkerTransition } from '../s
 import { restartWorker } from '../shared/worker-control.ts';
 import { probeWorkerAlive } from '../shared/worker-health-probe.ts';
 import { acquireHealLock, releaseHealLock } from '../shared/worker-heal-lock.ts';
+import { readVacuumLock, VACUUM_PAUSED_LINE } from '../shared/vacuum-lock.ts';
 
 interface SessionStartPayload {
   session_id?: string;
@@ -333,6 +334,8 @@ export async function main(): Promise<void> {
   // plugin update). A hook VERSION OLDER than the worker is the committed-dist-lag case (plugin/dist is not rebuilt on
   // every bump, so a bundled hook's baked VERSION trails the live worker): the worker is already ahead, so a restart
   // is a needless bounce. The old `!==` made every such session restart a current worker. compareSemver(a,b) > 0 ⇔ a > b.
+  // A live `captain-memo vacuum` owns the stores: the worker is down on purpose, starting it would only race the vacuum (#1628).
+  const vacuum = running || inTransition ? null : readVacuumLock();
   const stale = !updatedThisSession && !transition && running && !!stats.body && stats.body.version !== undefined && compareSemver(VERSION, stats.body.version) > 0;
   if (!selfHealOff && !inTransition && (!running || stale)) {
     try {
@@ -345,6 +348,7 @@ export async function main(): Promise<void> {
         probeVersion: async () => (running ? (stats.body!.version ?? null) : null),
         acquireLock: () => acquireHealLock(),
         releaseLock: () => releaseHealLock(),
+        vacuumRunning: () => vacuum !== null,
         // Unreachable can mean DEAD (no process) OR a ZOMBIE (process alive, HTTP
         // dead). A bare start() no-ops on a zombie (Windows IgnoreNew while the
         // corpse holds the task "Running"), so reclaim-then-start: force-kill
@@ -367,7 +371,7 @@ export async function main(): Promise<void> {
           return false;
         },
       });
-      if (outcome.action === 'skipped') {
+      if (outcome.action === 'skipped' && outcome.reason === 'lock-held') {
         // Another session is healing — give it a moment, then re-probe for the banner.
         await new Promise((res) => setTimeout(res, 1500));
         stats = await probeStats();
@@ -461,6 +465,14 @@ export async function main(): Promise<void> {
       continue: true,
       ...articles,
       systemMessage: withNotice(formatBusyBanner()),
+    }));
+  } else if (vacuum) {
+    // Not a failure: no error log, no degraded banner. Flag the session so the Stop hook says when memory is back.
+    markSessionDegraded(payload.session_id ?? '');
+    writeStdout(JSON.stringify({
+      continue: true,
+      ...articles,
+      systemMessage: withNotice(`⚓ Captain Memo — ${VACUUM_PAUSED_LINE} (pid ${vacuum.pid} since ${vacuum.started_at}); it resumes by itself.`),
     }));
   } else if (inTransition) {
     // Unreachable, but the worker told us why before it went quiet: it is updating or still booting.

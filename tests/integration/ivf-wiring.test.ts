@@ -97,3 +97,41 @@ test('startWorker — the real sweep wiring migrates legacy rows over actual tic
   expect(check.countLegacyRows()).toBe(0);
   check.close();
 });
+
+test('startWorker — the compaction tick frees a sparse chunk between converged sweep slices', async () => {
+  // compactSlice is covered on its own in tests/unit/vector-store-compaction.test.ts; this proves index.ts runs it.
+  const vectorDbPath = join(workDir, 'vec.db');
+  const { VectorStore, VEC_CHUNK_SIZE } = await import('../../src/worker/vector-store.ts');
+  const seed = new VectorStore({ dbPath: vectorDbPath, dimension: 4 });
+  const db = (seed as unknown as { db: import('bun:sqlite').Database }).db;
+  const ins = db.query('INSERT INTO vec_chunks_p (chunk_id, cluster_id, embedding) VALUES (?, 1, ?)');
+  const ids = Array.from({ length: VEC_CHUNK_SIZE + 5 }, (_, i) => `c${i}`);
+  for (const [i, id] of ids.entries()) ins.run(id, new Uint8Array(new Float32Array([1, i, 0, 0]).buffer));
+  await seed.delete('am_wiring-test', ids.slice(10, VEC_CHUNK_SIZE));   // the first chunk keeps 10 rows: sparse, not the last
+  const chunks = () => (db.query('SELECT COUNT(*) AS n FROM vec_chunks_p_chunks WHERE partition00 = 1').get() as { n: number }).n;
+  expect(chunks()).toBe(2);
+
+  process.env.CAPTAIN_MEMO_IVF_SWEEP_MS = '50';   // the compaction tick follows a converged slice by half of this
+  worker = await startWorker({
+    port: 0,
+    projectId: 'wiring-test',
+    metaDbPath: ':memory:',
+    embedderEndpoint: 'http://localhost:0/unused',
+    embedderModel: 'voyage-4-nano',
+    vectorDbPath,
+    embeddingDimension: 4,
+    skipEmbed: true,
+    observationQueueDbPath: join(workDir, 'queue.db'),
+    observationsDbPath: join(workDir, 'obs.db'),
+    pendingEmbedDbPath: join(workDir, 'pending.db'),
+    summarize: async (events) => ({
+      type: 'change', title: `summary of ${events.length} events`,
+      narrative: 'stub', facts: [], concepts: [],
+    }),
+    observationTickMs: 0,
+  });
+  const start = Date.now();
+  while (chunks() > 1 && Date.now() - start < 8000) await new Promise(r => setTimeout(r, 100));
+  expect(chunks()).toBe(1);
+  seed.close();
+});

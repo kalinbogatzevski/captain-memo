@@ -7,6 +7,19 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.62.0] — 2026-12-05
+
+### Changed
+
+- **The vector index no longer keeps its holes.** The worker compacts sparse chunks in the background: one small transaction half a minute after each settled IVF sweep slice (never while the index builds), then, once the file is in `auto_vacuum=INCREMENTAL`, hands up to 1 MiB of freed pages back to the disk, keeping 32 MiB for new vectors. A dense index (70% full or more) searches 24 clusters instead of 16: more recall, and cheaper than 16 on a sparse one. On a copy of a 450k-vector store: 6,905 → 4,453 chunks, the file 3.73 → 2.44 GB after one vacuum, the same ids and distances at the same probe width.
+- **`captain-memo vacuum` compacts instead of re-packing.** The same-size re-pack copied every vector twice in one transaction (past 50 min on that store). Now it compacts slice by slice, switches the vector file to `auto_vacuum=INCREMENTAL`, skips the VACUUM (keeping the compaction) when the disk lacks 2.2× the file's live size, and also vacuums `queue.db`. End to end on the copy: about 17 min on a loaded box. Each file's line shows its time.
+- **Finished queue rows keep only their dedupe key** (session and prompt number), not the whole tool input and output. `captain-memo vacuum` trims the rows finished before this release: 438 MB → 32 MB on the same store.
+- **Every vector-DB connection caps its WAL at 64 MiB** (`journal_size_limit`), so a large transaction or a VACUUM no longer leaves a WAL as large as the file.
+
+### Fixed
+
+- **Nothing starts the worker while a vacuum runs.** `captain-memo vacuum` (also `upgrade`'s vacuum phase) holds `.vacuum.lock` in the data dir, identified by pid and process start time. While it is live, the worker waits in its entrypoint without opening a database, and the SessionStart and UserPromptSubmit self-heal, the watchdog and the auto-update pass skip their restarts and say "memory paused: maintenance (vacuum) running". A killed vacuum stops blocking at once. Before, a prompt during a vacuum restarted the worker, which crash-looped on "database is locked".
+
 ## [0.61.0] — 2026-12-05
 
 ### Added
