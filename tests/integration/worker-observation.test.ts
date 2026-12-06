@@ -182,6 +182,30 @@ test('POST /observation/flush drains queued events into observations', async () 
   expect(body.observations_created).toBeGreaterThanOrEqual(1);
 });
 
+// The Stop hook sends its session_id: it summarizes its own turn, not the globally oldest rows of other sessions
+// (the tick drains those). No session_id (`captain-memo observation flush`) still drains the whole queue.
+test('POST /observation/flush — session_id flushes only that session; without it the whole queue', async () => {
+  const flush = async (body: object) => await (await fetch(`http://localhost:${port}/observation/flush`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).json() as { processed: number; pending_remaining: number };
+  for (const session of ['s-other', 's-own']) {    // s-other first: the older row
+    await fetch(`http://localhost:${port}/observation/enqueue`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        session_id: session, project_id: 'p1', prompt_number: 1,
+        tool_name: 'Read', tool_input_summary: session, tool_result_summary: 'ok',
+        files_read: [], files_modified: [], ts_epoch: 1_700_000_000,
+      }),
+    });
+  }
+  expect(await flush({ session_id: 's-own' })).toMatchObject({ processed: 1, pending_remaining: 1 });
+  expect(worker.store!.listForSession('s-own')).toHaveLength(1);
+  expect(worker.store!.listForSession('s-other')).toHaveLength(0);
+  expect(await flush({})).toMatchObject({ processed: 1, pending_remaining: 0 });
+  expect(worker.store!.listForSession('s-other')).toHaveLength(1);
+});
+
 test('POST /observation/flush — empty queue returns processed=0', async () => {
   const res = await fetch(`http://localhost:${port}/observation/flush`, {
     method: 'POST',

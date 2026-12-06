@@ -76,12 +76,13 @@ test('ObservationQueue — markFailed at maxRetries marks failed permanently', (
   expect(queue.failedCount()).toBe(1);
 });
 
-test('ObservationQueue — pendingForSession lists rows by session_id', () => {
+test('ObservationQueue — takeBatch(limit, sessionId) claims only that session\'s rows; no id claims the rest', () => {
+  queue.enqueue(ev({ session_id: 'b' }));        // oldest: a global take would claim it first
   queue.enqueue(ev({ session_id: 'a' }));
-  queue.enqueue(ev({ session_id: 'b' }));
   queue.enqueue(ev({ session_id: 'a' }));
-  expect(queue.pendingForSession('a')).toHaveLength(2);
-  expect(queue.pendingForSession('b')).toHaveLength(1);
+  expect(queue.takeBatch(10, 'a').map(r => r.session_id)).toEqual(['a', 'a']);
+  expect(queue.pendingCount()).toBe(1);
+  expect(queue.takeBatch(10).map(r => r.session_id)).toEqual(['b']);
 });
 
 // markPermanent was right to stop retrying an auth failure, but "stop" was the whole story: nothing

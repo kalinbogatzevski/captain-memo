@@ -994,7 +994,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     return true;
   }
 
-  async function processBatch(limit: number): Promise<{ processed: number; observations_created: number }> {
+  async function processBatch(limit: number, sessionId?: string): Promise<{ processed: number; observations_created: number }> {
     if (!obsQueue || !obsStore || !summarize) return { processed: 0, observations_created: 0 };
     // Pin the provider for the whole batch: a demotion below swaps `summarize` mid-flight, and a
     // batch that used two different providers would be impossible to reason about in the log.
@@ -1003,7 +1003,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     // pass entirely (no takeBatch, no API call) until the backoff elapses. The tick
     // keeps firing but this early-return makes each one a cheap no-op.
     if (Date.now() < summarizerCooldownUntil) return { processed: 0, observations_created: 0 };
-    const batch = obsQueue.takeBatch(limit);
+    const batch = obsQueue.takeBatch(limit, sessionId);
     if (batch.length === 0) return { processed: 0, observations_created: 0 };
 
     // Group by (session_id, prompt_number) — one observation per prompt window.
@@ -1153,11 +1153,11 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   // sessions — exactly the runaway pattern. The queue is durable so calls
   // that get queued behind the lock aren't lost: they just have to wait.
   let processBatchPromise: Promise<unknown> | null = null;
-  async function processBatchSerialized(limit: number): Promise<{ processed: number; observations_created: number }> {
+  async function processBatchSerialized(limit: number, sessionId?: string): Promise<{ processed: number; observations_created: number }> {
     while (processBatchPromise) {
       try { await processBatchPromise; } catch { /* tracked separately */ }
     }
-    const p = processBatch(limit);
+    const p = processBatch(limit, sessionId);
     processBatchPromise = p.finally(() => { processBatchPromise = null; });
     return p;
   }
@@ -4030,8 +4030,9 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
         while (total_processed < parsed.data.max) {
           const remaining = parsed.data.max - total_processed;
           // Use the serialized wrapper so flush calls from Stop hooks don't
-          // race the regular tick — both share the same in-flight guard.
-          const result = await processBatchSerialized(Math.min(batchSize, remaining));
+          // race the regular tick — both share the same in-flight guard. With a session_id only that session's rows
+          // (the Stop hook's own turn); without one the whole queue, as the tick does.
+          const result = await processBatchSerialized(Math.min(batchSize, remaining), parsed.data.session_id);
           if (result.processed === 0) break;
           total_processed += result.processed;
           total_created += result.observations_created;

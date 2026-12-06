@@ -21,8 +21,8 @@ export async function main(options: StopOptions = {}): Promise<void> {
     return;
   }
 
-  // The flush is the ONLY drain path for this session's queued observations — a
-  // silently-failed flush is permanent loss for the session, so make it loud (logged).
+  // Summarizes this session's own queued rows at turn end. The worker's tick drains the queue too, so a
+  // failed flush delays this session's observations, it never loses them; still logged so it is visible.
   const res = await workerFetch('/observation/flush', {
     method: 'POST',
     body: { session_id: payload.session_id, max: 200 },

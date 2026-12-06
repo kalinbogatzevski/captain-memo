@@ -43,7 +43,9 @@ const WRITING_TOOLS = new Set([
 /** Codex exposes an opaque turn_id and Claude Code an opaque prompt_id (a UUID per user prompt, on every hook of that prompt;
  *  2.1.337, captured from real PostToolUse / PreCompact stdin) rather than a numeric prompt counter. A deterministic unsigned
  *  hash keeps every tool call from one prompt grouped together without persisting hook-local state between processes. It is a
- *  grouping key, not an ordinal. Until #1663 Claude Code events read neither id and all got 0. */
+ *  grouping key, not an ordinal. Until #1663 Claude Code events read neither id and all got 0. Gemini CLI (checked 0.66.0:
+ *  the AfterTool payload has no prompt id) and Kimi (not verified) send no per-prompt id, so their hook rows get 0 and
+ *  group per summary batch; re-check when Gemini adds prompt_id, which the call in main() already reads. */
 export function promptNumberFromTurnId(turnId: string | undefined): number {
   if (!turnId) return 0;
   let hash = 0x811c9dc5;
@@ -105,7 +107,7 @@ export async function main(options: PostToolUseOptions = {}): Promise<void> {
   const event: RawObservationEvent = {
     session_id: payload.session_id ?? 'unknown',
     project_id: resolveProjectId(payload.cwd),
-    prompt_number: payload.prompt_number ?? promptNumberFromTurnId(payload.turn_id ?? payload.prompt_id),
+    prompt_number: payload.prompt_number ?? promptNumberFromTurnId(payload.turn_id ?? payload.prompt_id),   // Gemini/Kimi send no id: 0
     tool_name: payload.tool_name,
     tool_input_summary: summarize(payload.tool_input, 1500),
     tool_result_summary: summarize(toolResponse, 1500),

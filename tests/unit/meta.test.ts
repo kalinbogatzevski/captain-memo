@@ -1,12 +1,17 @@
-import { test, expect, beforeEach, afterEach } from 'bun:test';
+import { test, expect, beforeEach, afterEach, afterAll } from 'bun:test';
 import { MetaStore, keywordMatchTokens, KEYWORD_MAX_TOKENS } from '../../src/worker/meta.ts';
-import { unlinkSync, existsSync } from 'fs';
+import { unlinkSync, existsSync, mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { rmWorkDir } from '../support/worker-temp.ts';
 
 // Use the OS temp dir, not a hardcoded '/tmp' — '/tmp' doesn't exist on Windows,
 // so `new Database('/tmp/…')` throws "unable to open database file" there.
-const TEST_DB = join(tmpdir(), 'captain-memo-test-meta.sqlite3');
+// A private dir per run: a fixed name was shared by every suite running at once under the same TMPDIR, each
+// unlinking the other's open WAL database.
+const DIR = mkdtempSync(join(tmpdir(), 'cm-meta-'));
+const TEST_DB = join(DIR, 'meta.sqlite3');
+afterAll(() => rmWorkDir(DIR));
 let store: MetaStore;
 
 beforeEach(() => {

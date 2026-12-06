@@ -37,7 +37,7 @@ export interface ObservationQueueRow {
 }
 
 /** What a finished row keeps of its payload: the dedupe key (dedupePending) and nothing else. A done row's payload is read by
- *  nothing else in production (takeBatch / pendingForSession read pending and processing rows; pruneDone, doneCount and the
+ *  nothing else in production (takeBatch reads pending rows; pruneDone, doneCount and the
  *  maintenance CLI read status and epochs; backups leave queue.db out), and a whole tool input and result in each one made the
  *  queue the dev store's third-largest file (133,789 done rows, 440 MB, 2026-12-05). json_object keeps a missing field as null,
  *  so the key reads exactly as before. MEASURED on a copy of the dev queue (2026-12-05, 143,003 done rows, 438 MB, box loaded by
@@ -88,19 +88,21 @@ export class ObservationQueue {
   }
 
   /**
-   * Atomically claim up to `limit` pending rows; flips them to processing.
+   * Atomically claim up to `limit` pending rows; flips them to processing. With `sessionId` (non-empty) only
+   * that session's rows: the Stop hook's flush summarizes its own session, the tick (no id) drains everyone.
+   * EXPLAIN QUERY PLAN (scratch DB, 5,000 rows): SEARCH USING INDEX idx_obsq_session (session_id=? AND status=?).
    */
-  takeBatch(limit: number): ObservationQueueRow[] {
+  takeBatch(limit: number, sessionId?: string): ObservationQueueRow[] {
     const rows = this.db.transaction(() => {
       const selected = this.db
         .query(
           `SELECT id, session_id, project_id, payload, status, retries, created_at_epoch
            FROM observation_queue
-           WHERE status = 'pending'
+           WHERE status = 'pending'${sessionId ? ' AND session_id = ?' : ''}
            ORDER BY created_at_epoch ASC, id ASC
            LIMIT ?`
         )
-        .all(limit) as Array<{
+        .all(...(sessionId ? [sessionId, limit] : [limit])) as Array<{
           id: number; session_id: string; project_id: string;
           payload: string; status: ObservationQueueStatus;
           retries: number; created_at_epoch: number;
@@ -346,22 +348,6 @@ export class ObservationQueue {
     return (this.db
       .query(`SELECT COUNT(*) AS n FROM observation_queue WHERE status = 'failed'`)
       .get() as { n: number }).n;
-  }
-
-  pendingForSession(sessionId: string): ObservationQueueRow[] {
-    const rows = this.db
-      .query(
-        `SELECT id, session_id, project_id, payload, status, retries, created_at_epoch
-         FROM observation_queue
-         WHERE session_id = ? AND status IN ('pending', 'processing')
-         ORDER BY created_at_epoch ASC, id ASC`
-      )
-      .all(sessionId) as Array<{
-        id: number; session_id: string; project_id: string;
-        payload: string; status: ObservationQueueStatus;
-        retries: number; created_at_epoch: number;
-      }>;
-    return rows.map(r => ({ ...r, payload: JSON.parse(r.payload) as RawObservationEvent }));
   }
 
   close(): void {
