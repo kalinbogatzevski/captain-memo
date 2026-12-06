@@ -7,6 +7,12 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.62.2] — 2026-12-06
+
+### Fixed
+- The Stop hook's flush now summarizes only its own session's queued observations (`takeBatch(limit, sessionId)`); the worker tick still drains everyone. It used to drain the globally oldest rows, so a Stop could time out on other sessions' backlog. `pendingForSession` (unused) removed.
+- `meta.test.ts` uses a private temp dir per run. Comment: Gemini CLI 0.66.0 and Kimi send no prompt id, so their rows group per summary batch.
+
 ## [0.62.1] — 2026-12-05
 
 ### Fixed
