@@ -58,8 +58,9 @@ EOF
 # ponytail: only a rendering session refreshes it; an idle account keeps its last figures, read_at says how old.
 rl_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; rl_dir="${rl_dir%/}"
 rl_file="$rl_dir/rate-limits.json"
+rl_acct="${rl_dir//\\//}"; rl_acct="${rl_acct##*/}"   # the account dir's name; a Windows CLAUDE_CONFIG_DIR (C:\Users\x\.claude-b) has backslashes
 if [ -n "$five_h$seven_d" ] && [ -d "$rl_dir" ] && [ -z "$(find "$rl_file" -newermt '60 seconds ago' 2>/dev/null)" ]; then
-    printf '%s' "$input" | jq -c --arg a "${rl_dir##*/}" --argjson now "$(date +%s)" '
+    printf '%s' "$input" | jq -c --arg a "$rl_acct" --argjson now "$(date +%s)" '
         def win: if . == null or .used_percentage == null then null
                  else {used_pct: .used_percentage, resets_at: (.resets_at | tonumber? // null)} end;
         {account: $a, five_hour: (.rate_limits.five_hour | win), seven_day: (.rate_limits.seven_day | win), read_at: $now}' \
