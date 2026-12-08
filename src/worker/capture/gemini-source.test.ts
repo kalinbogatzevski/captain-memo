@@ -248,7 +248,9 @@ test('gemini extractFrom: incremental == full extract at EVERY byte split of a m
     if (r.resume) expect(src.extractFrom!(incRef(path), r.resume)).toEqual({ events: whole.slice(resumeEvents(r.resume)), from: resumeEvents(r.resume), resume: r.resume });
   }
   expect(resumed).toBeGreaterThan(bytes.length / 5); // the cuts after which the open turn's event does not change
-});
+  // A full extract per byte split: 3.3 s when written (0.47.0), 4.2-4.7 s since clip() redacts before it cuts (9f20df40), against
+  // bun's 5 s default; it timed out under a loaded full run (2026-12-08). The cost is the redaction's, measured and accepted there.
+}, 20_000);
 
 test('gemini extractFrom: chained line-by-line growth matches the full extract at every step', () => {
   const { dir, path } = incFixture();
