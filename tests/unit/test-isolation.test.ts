@@ -41,3 +41,11 @@ test('an exported CAPTAIN_MEMO_DATA_DIR / CAPTAIN_MEMO_CONFIG_DIR does not survi
   expect(seen.CONFIG_DIR).toContain('cm-test-home-');
   expect([seen.DATA_DIR, seen.CONFIG_DIR].filter(underReal)).toEqual([]);
 });
+
+// 2026-12-08: claudeAccountDirs() takes $CLAUDE_CONFIG_DIR as this process's own account even outside the scratch home, so a suite run
+// from a `CLAUDE_CONFIG_DIR=~/.claude-b claude` session had every worker's /stats cold-scan the REAL transcripts and time out.
+test('no Claude account dir the workers would scan is outside the scratch home', async () => {
+  const { claudeAccountDirs } = await import('../../src/shared/claude-accounts.ts');
+  expect(process.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+  expect(claudeAccountDirs(homedir(), process.env, 0).map((a) => a.dir).filter((d) => !d.startsWith(homedir() + sep))).toEqual([]);
+});

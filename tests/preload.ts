@@ -46,6 +46,10 @@ delete process.env.CODEX_HOME;
 delete process.env.KIMI_CODE_HOME;
 // Vibe's home follows $VIBE_HOME: a developer who has it exported would point the vibe capture source at their REAL sessions.
 delete process.env.VIBE_HOME;
+// Claude Code's config dir follows $CLAUDE_CONFIG_DIR, and claudeAccountDirs() takes it as this process's own account FIRST, even
+// outside the scratch home: a suite run from a session started as `CLAUDE_CONFIG_DIR=~/.claude-b claude` had every worker's first
+// /stats cold-scan that account's REAL transcripts (3.6 GB here) and time out (5 tests, 2026-12-08). A test that wants one sets its own.
+delete process.env.CLAUDE_CONFIG_DIR;
 
 const scratchOs = { ...os, homedir: () => home };
 mock.module('os', () => ({ ...scratchOs, default: scratchOs }));
