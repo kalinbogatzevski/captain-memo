@@ -17,6 +17,7 @@
 // (~/.claude/sessions) has no equivalent for these CLIs.
 
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'fs';
+import { readFile } from 'fs/promises';
 import { Database } from 'bun:sqlite';
 import { homedir } from 'os';
 import { basename, join } from 'path';
@@ -31,6 +32,23 @@ interface Ev extends Sum { ts: number }
 
 const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 const zero = (): Sum => ({ input: 0, cacheCreation: 0, cacheRead: 0, output: 0 });
+/** One turn of the event loop: a long read hands the writer thread back between files and between 1 MiB pieces. */
+const tick = (): Promise<void> => new Promise((res) => setImmediate(res));
+
+/** How long an accumulator may go unlisted before a call drops it. Longer than a 5-min refresh, so the 365-day read is
+ *  never evicted by the 30-min poll between its runs; evicting it cost a 4.9-7.5 s synchronous re-read every 5 min
+ *  (cold 7.5 s wall / 7.2 s CPU, warm 22 ms, this host, 7 Dec 2026).
+ *  MEASURED 8 Dec 2026 (1 ms setInterval probe started before the read, a fresh process per run, 365-day read, this host):
+ *  longest gap 1,615-1,991 ms before the sliced Gemini .json scan (2 runs: the one 34 MB chat; the next gaps, 195-203 ms and
+ *  144-156 ms, match the 3.1 and 2.0 MB chats, 157 and 113 ms timed apart), 80-94 ms after it (3 runs; target under 100 ms,
+ *  met with 6-20 ms to spare). Cold wall 4.8-4.9 s
+ *  then, 4.0-4.4 s now (no line pass); warm 30-36 ms wall, 8-9 ms gap. The 34 MB chat alone: 1.67 s wall, 1,673 ms gap then;
+ *  1.26-1.33 s, 73-81 ms now, and that gap is its largest single message (2.2 MB: 17 ms to scan, 64 ms to decode and parse; a
+ *  message is never split, so it is the floor). Gemini pointed at an empty dir: 55-67 ms (Codex pieces, opencode sessions). The
+ *  rows are the same before and after (43 Gemini sessions: 15,910,568 fresh input, 109,472,243 cache read, 576,553 output).
+ *  Resident heap the 365-day accumulators keep (7 Dec; heapUsed after Bun.gc(true), before and after the first read):
+ *  0.7 MB to 1.9 MB, 146 rows. */
+const CLI_IDLE_MS = 20 * 60_000;
 
 function row(cli: CliSessionUsage['cli'], id: string, evs: Ev[], lastMs: number, windowMs: number, now: number,
   extra: { cwd?: string | undefined; model?: string | undefined; effort?: string | undefined; parent?: string | undefined }): CliSessionUsage {
@@ -69,6 +87,8 @@ interface CodexAcc {
   offset: number; size: number;
   id?: string; cwd?: string; parent?: string; model?: string; effort?: string;
   prevTotal: number; evs: Ev[];
+  /** The `now` of the last call that listed this file: CLI_IDLE_MS counts from here. */
+  seenMs: number;
 }
 const CODEX = new Map<string, CodexAcc>();
 const K_META = Buffer.from('"session_meta"'), K_TURN = Buffer.from('"turn_context"'), K_TOK = Buffer.from('"token_count"');
@@ -108,7 +128,7 @@ function codexDigest(buf: Buffer, a: CodexAcc): number {
   return end + 1;
 }
 
-function readCodex(windowMs: number, now: number, env: Record<string, string | undefined>): CliSessionUsage[] {
+async function readCodex(windowMs: number, now: number, env: Record<string, string | undefined>): Promise<CliSessionUsage[]> {
   const root = join(codexHomeDir(homedir(), env), 'sessions');
   const files: Array<{ p: string; size: number; mtime: number }> = [];
   const walk = (d: string): void => {
@@ -126,7 +146,8 @@ function readCodex(windowMs: number, now: number, env: Record<string, string | u
   const out: CliSessionUsage[] = [];
   for (const f of files) {
     let a = CODEX.get(f.p);
-    if (!a || f.size < a.size) { a = { offset: 0, size: 0, prevTotal: -1, evs: [] }; CODEX.set(f.p, a); }   // new, or rewritten
+    if (!a || f.size < a.size) { a = { offset: 0, size: 0, prevTotal: -1, evs: [], seenMs: now }; CODEX.set(f.p, a); }   // new, or rewritten
+    a.seenMs = now;
     if (f.size > a.offset) {
       let fd: number | undefined;
       try {
@@ -143,15 +164,17 @@ function readCodex(windowMs: number, now: number, env: Record<string, string | u
           }
           if (used === 0) break;   // a trailing partial line: the next call reads it whole
           a.offset += used;
+          await tick();   // after the offset moved: the writer thread is blocked for one piece at most
         }
       } catch { /* unreadable now: keep what was read */ } finally { if (fd !== undefined) closeSync(fd); }
     }
     a.size = f.size;
+    await tick();
     const id = a.id ?? /([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/i.exec(f.p)?.[1];
     if (!id) continue;
     out.push(row('codex', id, a.evs, f.mtime, windowMs, now, { cwd: a.cwd, model: a.model, effort: a.effort, parent: a.parent }));
   }
-  for (const k of CODEX.keys()) if (!files.some(f => f.p === k)) CODEX.delete(k);   // out of the window: forget it
+  for (const [k, a] of CODEX) if (now - a.seenMs > CLI_IDLE_MS) CODEX.delete(k);   // unlisted for CLI_IDLE_MS: forget it
   return out;
 }
 
@@ -161,9 +184,9 @@ function readCodex(windowMs: number, now: number, env: Record<string, string | u
 // cache:{read, write}} and data.time.created; input already excludes the cache read (checked on ae, 2026-11-23).
 
 /** session id → its assistant-message events, as of the session's time_updated: messages are re-read only when it moves. */
-const OPENCODE = new Map<string, { updated: number; evs: Ev[]; lastModel?: string | undefined }>();
+const OPENCODE = new Map<string, { updated: number; evs: Ev[]; lastModel?: string | undefined; seenMs: number }>();
 
-function readOpencode(windowMs: number, now: number, env: Record<string, string | undefined>): CliSessionUsage[] {
+async function readOpencode(windowMs: number, now: number, env: Record<string, string | undefined>): Promise<CliSessionUsage[]> {
   const path = env.CAPTAIN_MEMO_CAPTURE_OPENCODE_DB ?? join(homedir(), '.local', 'share', 'opencode', 'opencode.db');
   if (!existsSync(path)) return [];
   let db: Database | undefined;
@@ -172,8 +195,8 @@ function readOpencode(windowMs: number, now: number, env: Record<string, string 
     const sessions = db.query('SELECT id, parent_id, directory, model, time_updated FROM session WHERE time_updated >= ?')
       .all(now - windowMs) as Array<{ id: string; parent_id: string | null; directory: string | null; model: string | null; time_updated: number }>;
     const msgs = db.query('SELECT data FROM message WHERE session_id = ?');
-    for (const k of OPENCODE.keys()) if (!sessions.some(s => s.id === k)) OPENCODE.delete(k);
-    return sessions.map((s) => {
+    const out: CliSessionUsage[] = [];
+    for (const s of sessions) {
       const hit = OPENCODE.get(s.id);
       const evs: Ev[] = hit?.updated === s.time_updated ? hit.evs : [];
       let lastModel: string | undefined = hit?.updated === s.time_updated ? hit.lastModel : undefined;
@@ -185,13 +208,16 @@ function readOpencode(windowMs: number, now: number, env: Record<string, string 
         evs.push({ ts: n(m.time?.created), input: n(m.tokens.input), cacheCreation: n(m.tokens.cache?.write),
           cacheRead: n(m.tokens.cache?.read), output: n(m.tokens.output) + n(m.tokens.reasoning) });
       }
-      OPENCODE.set(s.id, { updated: s.time_updated, evs, lastModel });
+      OPENCODE.set(s.id, { updated: s.time_updated, evs, lastModel, seenMs: now });
       let sm: { id?: string; providerID?: string; variant?: string } = {};
       try { sm = s.model ? JSON.parse(s.model) : {}; } catch { /* malformed: model from the messages */ }
       const model = lastModel ?? (sm.id ? (sm.providerID ? `${sm.providerID}/${sm.id}` : sm.id) : undefined);
-      return row('opencode', s.id, evs, s.time_updated, windowMs, now,
-        { cwd: s.directory ?? undefined, model, effort: sm.variant, parent: s.parent_id ?? undefined });
-    });
+      out.push(row('opencode', s.id, evs, s.time_updated, windowMs, now,
+        { cwd: s.directory ?? undefined, model, effort: sm.variant, parent: s.parent_id ?? undefined }));
+      await tick();
+    }
+    for (const [k, v] of OPENCODE) if (now - v.seenMs > CLI_IDLE_MS) OPENCODE.delete(k);   // unlisted for CLI_IDLE_MS: forget it
+    return out;
   } catch { return []; } finally { db?.close(); }
 }
 
@@ -204,16 +230,102 @@ function readOpencode(windowMs: number, now: number, env: Record<string, string 
 /** path → what its last parse found. A .json session is one JSON document, so a change means a whole re-parse:
  *  measured 1.4 s for a real 34 MB chat (2026-11-23). So a file is re-parsed only when it changed, and one past
  *  GEMINI_BIG_BYTES at most once per GEMINI_BIG_REPARSE_MS: its row lags by up to that long, the writer thread is not
- *  blocked on every poll. ponytail: whole-file parse; a .jsonl offset reader would remove the lag if big live chats
+ *  blocked on every poll. A .json of GEMINI_SLICE_BYTES or more is read async and scanned one message at a time, with a
+ *  yield every GEMINI_YIELD_MS (loadGeminiDocument). Before that the cold 365-day read held the loop 1.6-2.3 s on this host's
+ *  34 MB chat (a sync read, a line pass that matches nothing, one whole-document JSON.parse; 7-8 Dec; the Codex pieces
+ *  held it at most 85 ms); now 73-81 ms, its largest message, in 1.3 s of wall time (see CLI_IDLE_MS).
+ *  ponytail: whole-file parse; a .jsonl offset reader would remove the lag if big live chats
  *  become common (Gemini CLI writes .jsonl since late 2026). */
-const GEMINI = new Map<string, { sig: string; parsedAt: number; sid?: string | undefined; evs: Ev[]; model?: string | undefined }>();
+const GEMINI = new Map<string, { sig: string; parsedAt: number; seenMs: number; sid?: string | undefined; evs: Ev[]; model?: string | undefined }>();
 const GEMINI_BIG_BYTES = 4 << 20;
 const GEMINI_BIG_REPARSE_MS = 5 * 60_000;
+/** A .json this size or more is read async and scanned in slices (loadGeminiDocument), the rest take loadGeminiSession. Its
+ *  old path cost 50-66 ms per MB on this host (8 Dec: 157 ms for 3.1 MB, 113 for 2.0, 86 for 1.3), so under 1 MiB it holds
+ *  the loop about 66 ms at most. With the cutoff at GEMINI_BIG_BYTES (4 MiB) the 365-day read still had a 187-189 ms gap (3 runs),
+ *  the 3.1 MB chat; with this one it has 80-94 ms. */
+const GEMINI_SLICE_BYTES = 1 << 20;
+/** The scan yields every this long (the longest gap is then this plus one message's parse). */
+const GEMINI_YIELD_MS = 5;
 
-/** The session id, model and per-request token events of one Gemini chat file; {} with no events when unreadable. */
-function parseGeminiFile(p: string): { sid?: string | undefined; evs: Ev[]; model?: string | undefined } {
+type GeminiDoc = ReturnType<typeof loadGeminiSession>;
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object';
+
+/** End (exclusive) of the JSON value that starts at b[i]: a string-aware brace-depth scan. A malformed value comes back as
+ *  a slice JSON.parse rejects. */
+function valueEnd(b: Buffer, i: number): number {
+  let depth = 0;
+  for (; i < b.length; i++) {
+    const c = b[i]!;
+    if (c === 0x22) {   // a string: skip to its closing quote, a backslash takes the next byte with it
+      for (i++; i < b.length && b[i] !== 0x22; i++) if (b[i] === 0x5c) i++;
+      if (depth === 0) return i + 1;
+    } else if (c === 0x7b || c === 0x5b) depth++;
+    else if (c === 0x7d || c === 0x5d) { if (depth === 0) return i; if (--depth === 0) return i + 1; }
+    else if (depth === 0 && (c === 0x2c || c <= 0x20)) return i;   // a bare number or literal ends at a comma or a space
+  }
+  return i;
+}
+
+/** loadGeminiSession for one Gemini .json held in memory, without holding the event loop: the document is walked key by
+ *  key, the "messages" array one element at a time (each its own JSON.parse), with a yield every GEMINI_YIELD_MS. What
+ *  comes back is what loadGeminiSession returns, for the pretty-printed document the CLI writes. Its first line is a lone
+ *  "{", and no later line is a whole JSON object, so loadGeminiSession's line pass matches nothing there and is skipped.
+ *  Anything else (a compact or hand-edited file) takes loadGeminiSession itself, line pass and all.
+ *  ponytail: the floor is the largest single message (2.2 MB here: 17 ms to scan, 64 ms to decode and parse); no yield inside
+ *  one. Split the scan from the parse with a yield between them if a bigger message ever pushes the gap past 100 ms. */
+export async function loadGeminiDocument(b: Buffer): Promise<GeminiDoc> {
+  const nl = b.indexOf(10);
+  if (nl < 0 || nl > 64 || b.toString('utf8', 0, nl).trim() !== '{') return loadGeminiSession(b);
+  let i = 0, last = performance.now(), hasSid = false, sessionId: unknown;
+  let messages: Array<Record<string, unknown>> = [];
+  const ws = (): void => { while (b[i] === 0x20 || b[i] === 0x0a || b[i] === 0x0d || b[i] === 0x09) i++; };
+  const eat = (c: number): void => { ws(); if (b[i++] !== c) throw new Error('malformed'); };
+  const value = (): unknown => { ws(); const e = valueEnd(b, i); const v = JSON.parse(b.toString('utf8', i, e)); i = e; return v; };
+  try {
+    eat(0x7b);
+    ws();
+    if (b[i] === 0x7d) i++;
+    else for (;;) {
+      const key = value();
+      if (typeof key !== 'string') throw new Error('malformed');
+      eat(0x3a);
+      ws();
+      if (key === 'messages' && b[i] === 0x5b) {
+        messages = [];
+        eat(0x5b);
+        ws();
+        if (b[i] === 0x5d) i++;
+        else for (;;) {
+          const m = value();
+          if (isObj(m)) messages.push(m);
+          ws();
+          if (b[i] !== 0x2c) { eat(0x5d); break; }
+          i++;
+          if (performance.now() - last >= GEMINI_YIELD_MS) { await tick(); last = performance.now(); }
+        }
+      } else {
+        const v = value();
+        if (key === 'sessionId') { hasSid = true; sessionId = v; } else if (key === 'messages') messages = [];   // not an array
+      }
+      ws();
+      if (b[i] === 0x2c) { i++; continue; }
+      eat(0x7d);
+      break;
+    }
+    ws();
+    if (i < b.length) return { messages: [] };   // text after the document
+  } catch { return { messages: [] }; }
+  return hasSid ? { sessionId: typeof sessionId === 'string' ? sessionId : undefined, messages } : { messages: [] };
+}
+
+
+/** The session id, model and per-request token events of one Gemini chat file; {} with no events when unreadable. A
+ *  .json of GEMINI_SLICE_BYTES or more (its size at the stat) is read async and scanned in slices, never as one block. */
+async function parseGeminiFile(p: string, size: number): Promise<{ sid?: string | undefined; evs: Ev[]; model?: string | undefined }> {
   let sess;
-  try { sess = loadGeminiSession(readFileSync(p)); } catch { return { evs: [] }; }
+  try {
+    sess = size >= GEMINI_SLICE_BYTES && p.endsWith('.json') ? await loadGeminiDocument(await readFile(p)) : loadGeminiSession(readFileSync(p));
+  } catch { return { evs: [] }; }
   const evs: Ev[] = [];
   let model: string | undefined;
   for (const raw of sess.messages) {
@@ -229,7 +341,7 @@ function parseGeminiFile(p: string): { sid?: string | undefined; evs: Ev[]; mode
   return { sid: sess.sessionId, evs, model };
 }
 
-function readGemini(windowMs: number, now: number, env: Record<string, string | undefined>): CliSessionUsage[] {
+async function readGemini(windowMs: number, now: number, env: Record<string, string | undefined>): Promise<CliSessionUsage[]> {
   const tmp = env.CAPTAIN_MEMO_CAPTURE_GEMINI_DIR ?? join(homedir(), '.gemini', 'tmp');
   let slugToPath = new Map<string, string>();
   try {
@@ -240,7 +352,6 @@ function readGemini(windowMs: number, now: number, env: Record<string, string | 
   try { projects = readdirSync(tmp); } catch { return []; }
   // One session can span several files (a resume writes a new one with the same sessionId): merged per session.
   const bySid = new Map<string, { evs: Ev[]; last: number; cwd?: string | undefined; model?: string | undefined; modelAt: number }>();
-  const seen = new Set<string>();
   for (const proj of projects) {
     const chats = join(tmp, proj, 'chats');
     let names: string[];
@@ -252,14 +363,15 @@ function readGemini(windowMs: number, now: number, env: Record<string, string | 
       let st;
       try { st = statSync(p); } catch { continue; }
       if (now - st.mtimeMs > windowMs) continue;
-      seen.add(p);
       const sig = `${st.mtimeMs}:${st.size}`;
       let hit = GEMINI.get(p);
       const stale = !hit || (hit.sig !== sig && (st.size < GEMINI_BIG_BYTES || now - hit.parsedAt >= GEMINI_BIG_REPARSE_MS));
       if (stale) {
-        hit = { sig, parsedAt: now, ...parseGeminiFile(p) };   // unreadable caches as empty: no retry every poll
+        hit = { sig, parsedAt: now, seenMs: now, ...await parseGeminiFile(p, st.size) };   // unreadable caches as empty: no retry every poll
         GEMINI.set(p, hit);
       }
+      hit!.seenMs = now;
+      await tick();
       let cwd = slugToPath.get(proj);
       if (!cwd) { try { cwd = readFileSync(join(tmp, proj, '.project_root'), 'utf8').trim() || undefined; } catch { /* hash folder */ } }
       const sid = hit!.sid ?? basename(name).replace(/\.jsonl?$/, '');
@@ -271,21 +383,33 @@ function readGemini(windowMs: number, now: number, env: Record<string, string | 
       bySid.set(sid, acc);
     }
   }
-  for (const k of GEMINI.keys()) if (!seen.has(k)) GEMINI.delete(k);
+  for (const [k, v] of GEMINI) if (now - v.seenMs > CLI_IDLE_MS) GEMINI.delete(k);   // unlisted for CLI_IDLE_MS: forget it
   return [...bySid].map(([sid, a]) => row('gemini', sid, a.evs, a.last, windowMs, now, { cwd: a.cwd, model: a.model }));
 }
 
+/** Calls run one at a time: the readers yield between files and pieces, and two overlapping calls would interleave on one
+ *  file's offset and count its events twice. */
+let chain: Promise<unknown> = Promise.resolve();
+
 /** Rows for every non-Claude CLI session active within the window, newest first. Never throws: a CLI whose store is
  *  missing or unreadable contributes nothing. */
-export function readCliSessionUsage(windowMs = 30 * 60_000, now = Date.now(), env: Record<string, string | undefined> = process.env): CliSessionUsage[] {
+export async function readCliSessionUsage(windowMs = 30 * 60_000, now = Date.now(), env: Record<string, string | undefined> = process.env): Promise<CliSessionUsage[]> {
   // A worker that owns no host sessions (a gateway device worker: same user, same HOME as the operator's captain) sets
   // this, or it would report the operator's Codex/opencode/Gemini sessions under its own captain id.
   if (env.CAPTAIN_MEMO_CLI_SESSION_ROWS === '0') return [];
-  const out: CliSessionUsage[] = [];
-  for (const read of [readCodex, readOpencode, readGemini]) {
-    try { out.push(...read(windowMs, now, env)); } catch { /* one CLI's failure never hides the others */ }
-  }
-  return out.sort((a, b) => b.last_activity_epoch_ms - a.last_activity_epoch_ms);
+  const run = chain.then(async () => {
+    const out: CliSessionUsage[] = [];
+    for (const read of [readCodex, readOpencode, readGemini]) {
+      try { out.push(...await read(windowMs, now, env)); } catch { /* one CLI's failure never hides the others */ }
+    }
+    return out.sort((a, b) => b.last_activity_epoch_ms - a.last_activity_epoch_ms);
+  });
+  chain = run.catch(() => {});
+  return run;
 }
 
 export function _resetCliUsageCache(): void { CODEX.clear(); OPENCODE.clear(); GEMINI.clear(); }
+/** Test only: how many accumulators each reader holds. */
+export function _cliAccCount(): { codex: number; opencode: number; gemini: number } {
+  return { codex: CODEX.size, opencode: OPENCODE.size, gemini: GEMINI.size };
+}
