@@ -507,6 +507,7 @@ captain-memo theme               # list themes written by consolidation (theme u
 captain-memo reindex             # cheap sha-diff reindex, re-embedding any chunk whose vector is gone (or --force to redo all)
 captain-memo remember            # persist a curated memory entry (--type, --name, --slug; body via --body/--file/stdin)
 captain-memo forget              # delete a memory and de-index it (<doc_id|path>, --dry-run, --yes; confirms by default)
+captain-memo forget --last 2h    # delete what was recorded in the last 30m / 2h, or --today; or one observation: forget observation:<doc_id>
 captain-memo observation list    # recent captured observations
 captain-memo observation flush   # force-drain the queue
 captain-memo config show         # effective config (secrets masked)

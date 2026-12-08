@@ -62,6 +62,26 @@ A second Claude login run as `CLAUDE_CONFIG_DIR=~/.claude-b claude` keeps its se
 
 Until then `accounts pick` gives the reason `.claude-b: unknown: no file at ~/.claude-b/rate-limits.json` and prints a `hint: no usage figures for .claude-b. …` block with the script's path, the `statusLine` line and the check; `doctor` warns on `claude account usage` and the session-start note names the account. The full texts: [extras/statusline](../extras/statusline/README.md#what-you-see-until-then).
 
+## Forget — delete a memory, a stretch of time, or one observation
+
+```bash
+captain-memo forget memory:reference_foo     # one memory file: de-indexed, then the file deleted
+captain-memo forget --last 30m               # everything this machine recorded in the last 30 minutes (also 2h, 24h; 7 days at most)
+captain-memo forget --today                  # everything recorded since local midnight
+captain-memo forget observation:<doc_id>     # one observation: the doc_id a search hit shows
+captain-memo forget --last 2h --dry-run      # print the counts only; nothing is removed
+```
+
+It always looks first and prints what it would remove: the observations, the themes built from them, and the queued turns
+that still hold their raw text. It then asks `[y/N]`; `--yes` skips the question. Deleting is permanent: there is no trash.
+
+- **What goes.** The observations recorded in the window (by when the turn happened, not when it was summarized), every theme
+  built from one of them (its other members become searchable again), and their entries in the search index. Search stops
+  showing them at once; the index entries are cleared in the background, a little at a time, and a restart picks that up again.
+- **What stays.** The AI tools' own session transcript files (Claude Code, Codex, Gemini and the rest) are not touched: they are
+  not Captain Memo's to delete. Captain Memo remembers which turns it already read, so it does not record the forgotten ones again.
+- **Limits.** A window must end now (or earlier), cannot start in the future and reaches back 7 days at most.
+
 ## Upkeep — disk and staleness
 
 ```bash

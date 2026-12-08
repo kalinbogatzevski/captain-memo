@@ -25,6 +25,7 @@ import { discoverSkillGlobs, resolveSkillWatchSetting } from '../shared/ai-skill
 import { discoverCapabilityGlobs, resolveCapabilityWatchSetting } from '../shared/ai-capability-sources.ts';
 import { ObservationQueue } from './observation-queue.ts';
 import { ObservationsStore } from './observations-store.ts';
+import { forgetWindowError, type ForgetCounts } from './forget-window.ts';
 import type { RecallQuery, RecallView, RecallSort } from './observations-store.ts';
 import { loadTideConfig, computeBuoyancy, tideMultiplier } from './tide.ts';
 import { runTideSweepSlice } from './tide-sweep.ts';
@@ -387,6 +388,14 @@ const ForgetSchema = z.object({
 }).refine((d) => (d.doc_id === undefined) !== (d.path === undefined), {
   message: 'provide exactly one of doc_id or path',
 });
+
+/** A time window (epoch seconds, EVENT time) instead of a memory file: everything this machine recorded in it. The limits
+ *  (since < until, not in the future, at most 7 days back) are forgetWindowError's. */
+const ForgetWindowSchema = z.object({
+  since: z.number().int(),
+  until: z.number().int(),
+  dry_run: z.boolean().optional().default(false),
+}).strict();
 
 const InjectContextSchema = z.object({
   prompt: z.string(),
@@ -851,6 +860,68 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     return [...new Set(lists.flat())];
   }
 
+  // FORGET (POST /forget with a time window or an observation doc_id): drop the index documents and vectors of observations the
+  // store already deleted. Search hides a hit whose row is gone at once (dropArchived -> hiddenAmong), so this runs BEHIND the
+  // reply, paced: on a copy of a real corpus (2026-12-08) a day's 6,263 documents took 15.5 s of writer time (meta 10.9 s,
+  // FTS-trigger bound at ~1.7 ms a document; vectors 3.4 s; worst 200-document slice 647 ms). Slices of FORGET_SLICE, each
+  // followed by a sleep of FORGET_REST_X times its own length, keep the writer under 25% busy: a day's cleanup ends in about a
+  // minute, an hour's in well under a second. The pending ids sit in meta kv until the last slice, so a restart picks the
+  // cleanup up again.
+  const FORGET_SLICE = 50;
+  const FORGET_REST_X = 3;
+  const FORGET_KV = 'forget_pending_ids';
+  let forgetRunning: Promise<void> | null = null;
+  function dropObservationDocsLater(ids: number[]): void {
+    const prior = (() => { try { return JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]; } catch { return []; } })();
+    meta.setKv(FORGET_KV, JSON.stringify([...new Set([...prior, ...ids])]));
+    if (!forgetRunning) forgetRunning = runForgetCleanup().finally(() => { forgetRunning = null; });
+  }
+  async function runForgetCleanup(): Promise<void> {
+    for (;;) {
+      let ids: number[];
+      try { ids = JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]; } catch { ids = []; }
+      if (ids.length === 0) { meta.deleteKv(FORGET_KV); return; }
+      const t0 = Date.now();
+      const slice = ids.slice(0, FORGET_SLICE);
+      const docs = slice.map((id) => meta.getDocument(`observation:${opts.projectId}:${id}`)).filter((d): d is NonNullable<typeof d> => !!d);
+      const chunkIds = docs.flatMap((d) => meta.getChunksForDocument(d.id).map((c) => c.chunk_id));
+      if (chunkIds.length) await vector.delete(collectionName, chunkIds);   // vectors first, as IngestPipeline.deleteFileNow
+      for (const d of docs) meta.deleteDocument(d.source_path);
+      const rest = (JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]).filter((id) => !slice.includes(id));
+      meta.setKv(FORGET_KV, JSON.stringify(rest));
+      await new Promise((r) => setTimeout(r, Math.max(20, (Date.now() - t0) * FORGET_REST_X)));
+    }
+  }
+  if (!opts.readOnly && meta.getKv(FORGET_KV)) dropObservationDocsLater([]);   // a cleanup a restart interrupted
+
+  /** Forget (apply) or count (preview) what one observation doc_id or one time window names. null: nothing by that name. */
+  async function forgetObservations(scope: { docId: string } | { since: number; until: number }, apply: boolean): Promise<ForgetCounts | null> {
+    if (!obsStore) return null;
+    if ('docId' in scope) {
+      const hit = meta.getChunkById(scope.docId);
+      const prefix = `observation:${opts.projectId}:`;
+      if (!hit || !hit.document.source_path.startsWith(prefix)) return null;
+      const id = Number(hit.document.source_path.slice(prefix.length));
+      const row = Number.isInteger(id) ? obsStore.findById(id) : null;
+      if (!row) return null;
+      const isTheme = row.session_id === 'theme';
+      const counts = { observations: isTheme ? 0 : 1, themes: isTheme ? 1 : obsStore.themesBuiltFrom([id]).length, queued: 0 };
+      if (apply) { dropObservationDocsLater(obsStore.forget([id])); invalidateStats(); }
+      return counts;
+    }
+    const ids = obsStore.idsInWindow(scope.since, scope.until);
+    const themes = obsStore.themesBuiltFrom(ids).length;
+    if (!apply) return { observations: ids.length, themes, queued: obsQueue?.forgetWindow(scope.since, scope.until, false) ?? 0 };
+    // The queued turns go FIRST: a batch being summarised right now then finds its rows gone and drops its result (processBatch).
+    const queued = obsQueue?.forgetWindow(scope.since, scope.until, true) ?? 0;
+    // The rows in slices with a yield between: a day's 6,263 took 2.6 s in 500-row transactions on that copy.
+    const gone: number[] = [];
+    for (let i = 0; i < ids.length; i += 500) { gone.push(...obsStore.forget(ids.slice(i, i + 500))); await new Promise((r) => setTimeout(r, 50)); }
+    dropObservationDocsLater(gone);
+    invalidateStats();
+    return { observations: ids.length, themes, queued };
+  }
+
   async function ingestObservation(obs: Observation): Promise<void> {
     const rawChunks = chunkObservation(obs);
     if (rawChunks.length === 0) return;
@@ -1031,6 +1102,8 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
       const events = groupRows.map(r => r.payload);
       try {
         const summary = await summarizeNow(events);
+        // A forget removed these turns while they were being summarised: drop the result, store nothing.
+        if (obsQueue.allGone(groupRows.map(r => r.id))) continue;
         const head = events[0]!;
         const workTokens = summary.usage
           ? summary.usage.input_tokens + summary.usage.output_tokens
@@ -2446,7 +2519,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
    * Distinct from Tide dormancy (dropSunkForAutoInject) below.
    */
   const dropArchived = <T extends { metadata: Record<string, unknown> }>(items: T[]): T[] =>
-    dropByLookup(items, ids => obsStore!.archivedAmong(ids));
+    dropByLookup(items, ids => obsStore!.hiddenAmong(ids));   // archived, or deleted by a forget whose index cleanup is still running
 
   /**
    * Demote (never drop) hits whose backing observation has been superseded by a newer
@@ -3737,12 +3810,34 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
       //
       // Deletes the FILE too, deliberately: leaving it on disk under a watched directory means the
       // watcher re-indexes it on the next tick and the memory comes back.
+      //
+      // The same route also forgets OBSERVATIONS (what the capture hooks recorded): by time window ({since, until}) or one
+      // search hit (a doc_id that starts "observation:"). That deletes the rows, the themes built from them and the queued
+      // turns still holding raw text, and it never touches the AI tools' own transcript files.
       if (req.method === 'POST' && url.pathname === '/forget') {
-        const parsed = ForgetSchema.safeParse(await req.json());
+        const body = await req.json();
+        const isWindow = typeof body === 'object' && body !== null && ('since' in body || 'until' in body);
+        if (isWindow) {
+          const w = ForgetWindowSchema.safeParse(body);
+          if (!w.success) return Response.json({ error: 'invalid_request', details: w.error.format() }, { status: 400 });
+          const bad = forgetWindowError(w.data.since, w.data.until);
+          if (bad) return Response.json({ error: 'invalid_request', details: bad }, { status: 400 });
+          if (!obsStore) return Response.json({ error: 'observations_unavailable' }, { status: 503 });
+          const counts = await forgetObservations({ since: w.data.since, until: w.data.until }, !w.data.dry_run);
+          return Response.json({ ok: true, dry_run: w.data.dry_run, scope: 'window', ...counts });
+        }
+        const parsed = ForgetSchema.safeParse(body);
         if (!parsed.success) {
           return Response.json({ error: 'invalid_request', details: parsed.error.format() }, { status: 400 });
         }
         const { doc_id, path: rawPath, dry_run } = parsed.data;
+
+        if (doc_id?.startsWith('observation:')) {
+          if (!obsStore) return Response.json({ error: 'observations_unavailable' }, { status: 503 });
+          const counts = await forgetObservations({ docId: doc_id }, !dry_run);
+          if (!counts) return Response.json({ error: 'not_found', detail: doc_id }, { status: 404 });
+          return Response.json({ ok: true, dry_run, scope: 'observation', ...counts });
+        }
 
         // Resolve to exactly one indexed document. We only ever delete something the index already
         // knows about — never an arbitrary path handed to us, which would make this a file-deletion

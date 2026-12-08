@@ -44,6 +44,34 @@ test('parseForgetArgs: an unknown flag is rejected rather than treated as the ta
   expect(() => parseForgetArgs(['--force', 'memory:a'])).toThrow();
 });
 
+// A window: --last <N>m|<N>h or --today, no target; the limits are the worker's (forgetWindowError).
+const AT = new Date(2026, 11, 8, 15, 30, 0).getTime();   // local 15:30, so "today" is 15.5 h and midnight is in the past
+const sec = (ms: number) => Math.floor(ms / 1000);
+
+test('parseForgetArgs: --last and --today make a window ending now, with no target', () => {
+  const a = parseForgetArgs(['--last', '90m'], AT);
+  expect(a.window).toEqual({ since: sec(AT) - 5400, until: sec(AT) });
+  expect(a.target).toBe('');
+  expect(parseForgetArgs(['--last', '2h', '--yes'], AT).window!.since).toBe(sec(AT) - 7200);
+  expect(parseForgetArgs(['--today', '--dry-run'], AT).window).toEqual({ since: sec(new Date(2026, 11, 8).getTime()), until: sec(AT) });
+});
+
+test('parseForgetArgs: a bad window is an error, not a guess', () => {
+  expect(() => parseForgetArgs(['--last'], AT)).toThrow();                      // no span
+  expect(() => parseForgetArgs(['--last', '30'], AT)).toThrow();                // no unit
+  expect(() => parseForgetArgs(['--last', '0m'], AT)).toThrow();
+  expect(() => parseForgetArgs(['--last', '169h'], AT)).toThrow();              // past 7 days
+  expect(() => parseForgetArgs(['--last', '1h', '--today'], AT)).toThrow();     // two windows
+  expect(() => parseForgetArgs(['--last', '1h', 'memory:a'], AT)).toThrow();    // a window and a target
+  expect(parseForgetArgs(['--last', '168h'], AT).window).toBeDefined();
+});
+
+test('parseForgetArgs: observation:<doc_id> is a target like any other (the worker tells it apart)', () => {
+  const a = parseForgetArgs(['observation:default:42:AbCd1234']);
+  expect(a.target).toBe('observation:default:42:AbCd1234');
+  expect(a.window).toBeUndefined();
+});
+
 // ---------------------------------------------------------------------------
 // findDocumentsByBasename — `_` is a LIKE wildcard and EVERY remember-written name
 // contains one, so an unescaped pattern matches unrelated documents. On a delete

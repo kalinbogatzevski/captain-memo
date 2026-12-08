@@ -1073,6 +1073,16 @@ export class ObservationsStore {
     };
   }
 
+  /** Which of `ids` search must not show: archived, or GONE (a forget deleted the row while its index document is still
+   *  being removed behind it, see index.ts runForgetCleanup). Every surfacing path drops these (index.ts dropArchived). */
+  hiddenAmong(ids: number[]): Set<number> {
+    if (ids.length === 0) return new Set();
+    const live = this.db.query(`SELECT id FROM observations WHERE archived = 0 AND id IN (${ids.map(() => '?').join(',')})`)
+      .all(...ids) as Array<{ id: number }>;
+    const keep = new Set(live.map((r) => r.id));
+    return new Set(ids.filter((id) => !keep.has(id)));
+  }
+
   /**
    * Of the given ids, return the subset that is archived. One indexed query;
    * used by the worker's search post-filter to drop archived hits in a batch
@@ -1927,6 +1937,54 @@ export class ObservationsStore {
       return Number(restored);
     });
     return tx();
+  }
+
+  /** FORGET: the observations whose EVENT time (created_at_epoch is the hook's ts_epoch, not the insert time) falls in
+   *  [since, until], themes excluded (a theme is dated by consolidation; it goes only when built from a forgotten member,
+   *  see forget()). idx_obs_created makes it a range scan. MEASURED on a copy of a real corpus (449,785 rows, 2026-12-08):
+   *  the last hour 55 rows in 3 ms, the last day 6,268 rows in 1 ms; deleting the day's rows 0.76 s. */
+  idsInWindow(sinceEpoch: number, untilEpoch: number): number[] {
+    return (this.db.query("SELECT id FROM observations WHERE created_at_epoch BETWEEN ? AND ? AND session_id != 'theme'")
+      .all(sinceEpoch, untilEpoch) as Array<{ id: number }>).map((r) => r.id);
+  }
+
+  /** Themes whose member list names any of `ids`: they carry the forgotten text, so they go too. 103 themes on that corpus. */
+  themesBuiltFrom(ids: number[]): number[] {
+    if (ids.length === 0) return [];
+    const want = new Set(ids);
+    const rows = this.db.query("SELECT id, theme_member_ids FROM observations WHERE session_id = 'theme' AND theme_member_ids IS NOT NULL")
+      .all() as Array<{ id: number; theme_member_ids: string }>;
+    return rows.filter((r) => { try { return (JSON.parse(r.theme_member_ids) as number[]).some((m) => want.has(m)); } catch { return false; } })
+      .map((r) => r.id);
+  }
+
+  /** FORGET: delete `ids` and every row here that carries their content (themes built from them, the promotion shadow's
+   *  drafted memory, supersession version strings) or points at them. What was folded INTO a forgotten row and recorded at
+   *  another time comes back first: a theme's other members, a dedup survivor's members, an observation it superseded.
+   *  Returns every id removed (themes included) so the caller drops their index documents and vectors. */
+  forget(ids: number[]): number[] {
+    if (ids.length === 0) return [];
+    const own = this.db.query(`SELECT id FROM observations WHERE session_id = 'theme' AND id IN (${ids.slice(0, 500).map(() => '?').join(',')})`)
+      .all(...ids.slice(0, 500)) as Array<{ id: number }>;   // a single theme hit; a window never selects themes
+    const themes = [...new Set([...this.themesBuiltFrom(ids), ...own.map((r) => r.id)])];
+    for (const t of themes) this.unmakeTheme(t);
+    const gone = [...new Set([...ids, ...themes])];
+    for (let i = 0; i < gone.length; i += 500) {
+      const part = gone.slice(i, i + 500), q = part.map(() => '?').join(',');
+      const survivors = this.db.query(`SELECT DISTINCT survivor_id AS id FROM merge_events WHERE undone = 0 AND survivor_id IN (${q})`).all(...part) as Array<{ id: number }>;
+      for (const s of survivors) this.unmergeDuplicateGroup(s.id);
+      const older = this.db.query(`SELECT DISTINCT older_id AS id FROM supersede_events WHERE undone = 0 AND newer_id IN (${q})`).all(...part) as Array<{ id: number }>;
+      for (const o of older) this.unlinkSupersede(o.id);
+      this.db.transaction(() => {
+        this.db.query(`DELETE FROM observations WHERE id IN (${q})`).run(...part);
+        this.db.query(`DELETE FROM merge_events WHERE survivor_id IN (${q}) OR member_id IN (${q})`).run(...part, ...part);
+        this.db.query(`DELETE FROM supersede_events WHERE older_id IN (${q}) OR newer_id IN (${q})`).run(...part, ...part);
+        this.db.query(`DELETE FROM promotion_shadow WHERE observation_id IN (${q})`).run(...part);
+        this.db.query(`DELETE FROM promotion_declines WHERE observation_id IN (${q})`).run(...part);
+        this.db.query(`DELETE FROM refold_blocks WHERE survivor_id IN (${q}) OR member_id IN (${q})`).run(...part, ...part);
+      })();
+    }
+    return gone;
   }
 
   /** Live themes, newest first — what `captain-memo theme list` shows.

@@ -53,7 +53,7 @@ Commands:
   remember     Persist a curated memory entry (--type, body via --body/--file/stdin)
   skill        list — browse synchronized virtual skills (--source, --limit, --json)
   capability   list | recommend — discover runtime-owned plugin capabilities
-  forget       Delete a memory and de-index it (<doc_id|path>, --dry-run, --yes)
+  forget       Delete a memory (<doc_id|path>), or what was recorded in a window (--last 30m|2h, --today) or one observation (observation:<doc_id>); --dry-run, --yes
   promote      Shadow-run the promotion judge over real observations (--shadow, --report)
   vacuum       Reclaim disk after deletions/reindex (SQLite VACUUM; worker must be stopped)
   upgrade      Bring the corpus up to the current chunker shape (reindex + vacuum, end-to-end)

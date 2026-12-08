@@ -29,8 +29,10 @@ export const LONG_WRITE_PATHS = new Set(['/reindex', '/consolidate', '/capture/b
 // still short enough that a genuinely wedged write surfaces rather than hanging the CLI.
 // ponytail: one flat ceiling for the path; split per-op only if a slower corpus makes 60s tight.
 export const REMEMBER_DEADLINE_MS = Number(process.env.CAPTAIN_MEMO_REMEMBER_MS ?? 60_000);
-/** Paths that share /remember's ceiling: one model call plus a write, not a corpus scan. */
-export const REMEMBER_PATHS = new Set(['/remember', '/promote/slice']);
+/** Paths that share /remember's ceiling: one model call plus a write, not a corpus scan. /forget is one too: a window's rows
+ *  are deleted in yielding slices (a day's 6,263 took ~3.3 s on a copy of a real corpus, 2026-12-08; the 7 days a window may
+ *  reach back are extrapolated from that, not measured), its index cleanup runs after the reply. */
+export const REMEMBER_PATHS = new Set(['/remember', '/promote/slice', '/forget']);
 
 // Paths whose work SURVIVES main abandoning its wait — the writer runs on and finishes them. A timeout on one of
 // these is "unconfirmed", not "failed", and forwardToWriter answers 202 rather than 503.
