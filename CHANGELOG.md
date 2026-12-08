@@ -7,6 +7,15 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.63.0] — 2026-12-08
+
+### Added
+- **`captain-memo forget` deletes what this machine recorded in a time window, or one observation.** `forget --last 30m` / `--last 2h` and `forget --today` (since local midnight; at most 7 days back, never in the future), or `forget observation:<doc_id>` with a search hit's id. It shows the counts first and asks, unless `--yes`; `--dry-run` only counts. It removes the observations, the themes built from them, their index documents and vectors, and the queued turns that still hold raw text; what was folded into them and recorded at another time comes back. The AI tools' own transcript files stay. Search stops showing the forgotten rows at once; the index cleanup runs paced after the reply and resumes after a restart. `POST /forget` takes `{since, until, dry_run}` or an `observation:` doc_id beside the memory-file form.
+
+### Fixed
+- **The usage scan no longer holds the worker on a large Gemini chat.** A Gemini `.json` of 1 MiB or more is read async and scanned message by message: the longest pause on a 34 MB chat went from 1.6-2.0 s to 73-94 ms. The 30-minute usage poll no longer throws away the 365-day read's cached work (that cost a 4.9-7.5 s re-read every 5 minutes).
+- **`extras/statusline` names a Windows account by its folder name** (`.claude-b`) in `rate-limits.json`, not the whole `C:\\Users\\x\\.claude-b` path, so `captain-memo accounts pick` matches it.
+
 ## [0.62.2] — 2026-12-06
 
 ### Fixed
