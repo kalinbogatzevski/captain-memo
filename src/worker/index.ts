@@ -871,6 +871,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   const FORGET_REST_X = 3;
   const FORGET_KV = 'forget_pending_ids';
   let forgetRunning: Promise<void> | null = null;
+  let forgetStopping = false;   // stop() sets it and drains forgetRunning; what is left stays in FORGET_KV for the next start
   function dropObservationDocsLater(ids: number[]): void {
     const prior = (() => { try { return JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]; } catch { return []; } })();
     meta.setKv(FORGET_KV, JSON.stringify([...new Set([...prior, ...ids])]));
@@ -878,6 +879,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   }
   async function runForgetCleanup(): Promise<void> {
     for (;;) {
+      if (forgetStopping) return;
       let ids: number[];
       try { ids = JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]; } catch { ids = []; }
       if (ids.length === 0) { meta.deleteKv(FORGET_KV); return; }
@@ -4184,6 +4186,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     if (pluginHealFirst) clearTimeout(pluginHealFirst);
     orphanSweepStopping = true;
     ivfStopping = true;
+    forgetStopping = true;
     if (tideSweepTimer) clearInterval(tideSweepTimer);
     if (ivfSweepTimer) clearTimeout(ivfSweepTimer);
     clearInterval(ivfFillTimer);
@@ -4206,7 +4209,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     // here we only care that it is DONE, and one failing slice must not skip the drain of the others.
     await Promise.allSettled([
       processBatchPromise, tideSweepPromise, ivfSweepPromise, captureGate.pending(), qmDedupPromise, qmSupersedePromise, promotionPromise,
-      orphanSweepPromise,
+      orphanSweepPromise, forgetRunning,
     ].filter((p): p is Promise<unknown> => p != null));
     if (ivfCompactTimer) clearTimeout(ivfCompactTimer);   // after the drain: a sweep slice settling in it schedules one
     await Promise.allSettled(watchers.map((watcher) => watcher.close()));

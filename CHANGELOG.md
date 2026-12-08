@@ -7,6 +7,9 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+### Fixed
+- Stopping the worker while a Forget cleanup is running no longer throws "Cannot use a closed database": stop() waits for the cleanup, and what is left resumes at the next start.
+
 ## [0.63.0] — 2026-12-08
 
 ### Added
