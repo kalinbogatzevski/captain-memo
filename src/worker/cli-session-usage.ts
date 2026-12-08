@@ -1,7 +1,7 @@
 // src/worker/cli-session-usage.ts
 //
 // Per-session rows for the AI CLIs other than Claude Code: Codex, opencode and Gemini. Same shape as a Claude row
-// (NativeSessionUsage), tagged with `cli`, so /sessions/usage and the fleet board can list them beside Claude's.
+// (NativeSessionUsage), tagged with `cli`, so /sessions/usage can list them beside Claude's.
 //
 // ROWS ONLY. These never enter the native totals (nativeUsageTotals, allTimeTotals): those keep meaning "Claude Code",
 // and a per-CLI breakdown is a separate decision.
