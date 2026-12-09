@@ -109,9 +109,8 @@ export const DEFAULT_IVF_CONFIG: IvfConfig = {
   sweepIntervalMs: 60_000,
   buildIntervalMs: 2_000,
   minLearningRate: 0.01,
-  // OFF by default (owner decision 2026-11-23). A large store spends hours splitting (the figures below: ~3-4 h at 400k) and
-  // search runs 0.5-1.1 s meanwhile, against the 1.5 s the memory hook waits: too close to ship on for every store. Turn it
-  // on (3 is what was measured) after measuring on an idle box. With it set, a cluster past 3 x 300 = 900 vectors is split
+  // Shipped OFF 2026-11-23: on a busy box (load 7-15) search ran 0.5-1.1 s while splitting, against the 1.5 s the memory
+  // hook waits. Re-measured idle on 2026-12-09 (below) and turned on. A cluster past 3 x 300 = 900 vectors is split
   // (see the sweep's splitSlice). A split moves one cluster's rows straight to
   // seeds drawn from its own members, so search never scans a parked partition flat; the rebuild this replaced sent every row
   // back to unclustered and made each search 4.8-9.3 s for ~11 h at 279k, against the 1.5 s the memory hook waits.
@@ -120,7 +119,12 @@ export const DEFAULT_IVF_CONFIG: IvfConfig = {
   // 327 p95 / 458 max (~3% of writer time at the 2 s gap); search during the split 507-641 ms p50, 873 ms p95, 1,141 max,
   // against 515-897 ms p50 warm with no split running; recall@10 of probe-16 against probing every cluster 0.987 on the
   // partly split copy, 0.953 before (30 random probes each). The whole store: ~5,300 slices, roughly 3-4 h, K 477 -> ~1,385.
-  regrowRatio: 0,
+  // ON at 3 since 0.63.1 (owner, 2026-12-10, #1394). MEASURED 2026-12-09 on a copy of the same store, box idle 80-98%:
+  // first build of all 400,803 vectors 6,265 slices (5.0 h at the worker's cadence), then the split 668 slices, +24 min
+  // (+8%), K 1,336 -> 1,433, clusters past 900 39 -> 0, recall@10 probe 16 0.97 -> 0.97; the grown copy (469 clusters,
+  // 232 past 900) 5,732 slices (3.5 h), search p50 483 -> 154 ms warm, never above the unsplit p50 while splitting.
+  // A split slice writes the same 64-row batch as an assignment: write 43 ms p50 / 156 p95 (one 2.26 s outlier in 668).
+  regrowRatio: 3,
 };
 
 /** A build slice is followed by at least this many slice-times of quiet, so the writer is busy at most 1/(1+3) = 25% of the

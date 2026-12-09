@@ -63,7 +63,7 @@ function fakeIndex(sizes: Record<number, number>, vec = (i: number) => [1, (i % 
 }
 
 test('loadIvfConfig — CAPTAIN_MEMO_IVF_REGROW_RATIO overrides, 0 included', () => {
-  expect(loadIvfConfig({}).regrowRatio).toBe(0);                                  // off by default: see DEFAULT_IVF_CONFIG
+  expect(loadIvfConfig({}).regrowRatio).toBe(3);                                  // on by default since 0.63.1: see DEFAULT_IVF_CONFIG
   expect(loadIvfConfig({ CAPTAIN_MEMO_IVF_REGROW_RATIO: '5' }).regrowRatio).toBe(5);
   expect(loadIvfConfig({ CAPTAIN_MEMO_IVF_REGROW_RATIO: '0' }).regrowRatio).toBe(0);
   expect(loadIvfConfig({ CAPTAIN_MEMO_IVF_REGROW_RATIO: 'x' }).regrowRatio).toBe(DEFAULT_IVF_CONFIG.regrowRatio);
