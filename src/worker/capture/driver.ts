@@ -84,15 +84,23 @@ export async function runCaptureTick(
 
   for (const src of deps.sources) {
     if (!src.available() || !src.enabled()) continue;
-    const cutoff = deps.state.ensureCutoff(src.cutoffKey ?? src.id, nowEpoch);
+    const baseKey = src.cutoffKey ?? src.id;
+    const cutoffs = new Map<string, number>();
+    const cutoffFor = (key: string): number => {
+      let c = cutoffs.get(key);
+      if (c === undefined) cutoffs.set(key, c = deps.state.ensureCutoff(key, nowEpoch));
+      return c;
+    };
+    cutoffFor(baseKey);
+    for (const key of src.extraCutoffKeys?.() ?? []) cutoffFor(key);
 
     let refs: SessionRef[];
     try { refs = src.discover(); } catch (e) { log(`[capture:${src.id}] discover failed: ${(e as Error).message}`); continue; }
 
-    recent[src.id] = refs.filter((r) => r.mtimeEpoch > cutoff).length;
+    recent[src.id] = refs.filter((r) => r.mtimeEpoch > cutoffFor(r.cutoffKey ?? baseKey)).length;
 
     for (const ref of refs) {
-      if (!deps.ignoreCutoff && ref.mtimeEpoch <= cutoff) continue;           // backfill guard
+      if (!deps.ignoreCutoff && ref.mtimeEpoch <= cutoffFor(ref.cutoffKey ?? baseKey)) continue;           // backfill guard
       // A native lifecycle hook has already claimed this exact vendor session.
       // Keep the rollout reader armed globally as the compatibility fallback,
       // but never parse/summarize a proven-native session a second time.

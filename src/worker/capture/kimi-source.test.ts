@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { appendFileSync, mkdtempSync, mkdirSync, renameSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdtempSync, mkdirSync, renameSync, utimesSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { createKimiSource } from './kimi-source.ts';
@@ -180,4 +180,52 @@ test('kimi through the driver: incremental ticks enqueue exactly what full-extra
     expect(inc.cursor.eventsIngested).toBe(full.cursor.eventsIngested);
     expect(inc.cursor.resume).not.toBeNull();
   }
+});
+
+// ---- the 2.x dir has its own backfill cutoff: a host that captured 1.x must not flood on its first 2.x sessions ----
+
+test('kimi: a 1.x cutoff does not admit the 2.x dir that appears later; its first-sight history is skipped, later sessions are captured', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cm-kimi-cut-'));
+  const legacyDir = join(root, 'legacy');
+  const codeDir = join(root, 'code-home', 'sessions');
+  const wire = (id: string, text: string) => {
+    const p = join(codeDir, 'wd_p_000000000001', id, 'agents', 'main', 'wire.jsonl');
+    mkdirSync(join(p, '..'), { recursive: true });
+    const L = (type: string, extra: object, n: number) => JSON.stringify({ type, ...extra, time: 1_700_000_000_000 + n }) + '\n';
+    const ev = (event: object, n: number) => L('context.append_loop_event', { agentId: 'main', event }, n);
+    writeFileSync(p,
+      JSON.stringify({ type: 'metadata', protocol_version: '1.5', created_at: 1_700_000_000_000 }) + '\n'
+      + L('context.append_message', { agentId: 'main', message: { role: 'user', content: [{ type: 'text', text }], toolCalls: [], origin: { kind: 'user' } } }, 1)
+      + ev({ type: 'step.begin', uuid: 's1' }, 2) + ev({ type: 'content.part', stepUuid: 's1', part: { type: 'text', text: 'answer' } }, 3)
+      + ev({ type: 'step.end', uuid: 's1', finishReason: 'completed' }, 4));
+    return p;
+  };
+  mkdirSync(legacyDir, { recursive: true });
+  let clock = 1_900_000_000_000;
+  const src = createKimiSource({ projectId: 'proj', dir: legacyDir, codeDir, quiesceMs: 0, now: () => clock });
+  const state = new CaptureState(join(mkdtempSync(join(tmpdir(), 'cm-cap-cut-')), 's.db'));
+  state.ensureCutoff('kimi', 1_000); // captured 1.x long ago: an old stored cutoff
+  const out: Array<{ session_id: string }> = [];
+  const tick = () => runCaptureTick({ sources: [src], state, enqueue: (e) => out.push(e), now: () => clock });
+
+  expect(src.extraCutoffKeys!()).toEqual([]);   // no 2.x dir yet: nothing to seed
+  await tick();
+  expect(state.ensureCutoff('kimi', 99)).toBe(1_000); // the 1.x row is untouched
+
+  wire('before-first-sight', 'old 2.x prompt');       // 2.x appears, with history younger than the 1.x cutoff and older than now
+  clock += 60_000;
+  const r = await tick();
+  expect(r.ingested).toBe(0);
+  expect(out).toHaveLength(0);
+  expect(r.recent.kimi).toBe(0);
+  expect(state.ensureCutoff('kimi', 99)).toBe(1_000);
+  expect(state.ensureCutoff(`kimi:${codeDir}`, 99)).toBe(Math.floor(clock / 1000)); // seeded "now" on first sight
+
+  // a session written after first sight (mtime past the seeded cutoff) is captured
+  const p = wire('after-first-sight', 'new 2.x prompt');
+  const later = new Date(clock + 120_000);
+  utimesSync(p, later, later);
+  clock += 300_000;
+  expect((await tick()).ingested).toBe(1);
+  expect(out.map((e) => e.session_id)).toEqual(['after-first-sight']);
 });

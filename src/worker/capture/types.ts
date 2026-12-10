@@ -20,6 +20,8 @@ export interface SessionRef {
   marker: string;
   /** Session mtime in epoch seconds — used by the backfill cutoff guard. */
   mtimeEpoch: number;
+  /** Backfill-cutoff key for this one session when it differs from its source's (see CaptureSource.extraCutoffKeys). */
+  cutoffKey?: string;
 }
 
 export interface CaptureSource {
@@ -28,6 +30,10 @@ export interface CaptureSource {
    *  `id` for the usual one (so its stored cutoff stays valid) and names any other directory here, so that directory seeds
    *  "now" on its first tick instead of inheriting a cutoff set for another one. Dedup, native-session and /stats keys stay `id`. */
   readonly cutoffKey?: string;
+  /** Further cutoff keys, for a source whose one id spans directories of unrelated history (kimi 1.x and 2.x): the driver
+   *  seeds each at "now" on the first tick it is listed, and a SessionRef.cutoffKey picks the one its session is judged by.
+   *  List a key only while its directory exists, so it seeds when the directory appears, not when its first session ends. */
+  extraCutoffKeys?(): string[];
   /** The tool's session dir exists on this host. */
   available(): boolean;
   /** On by default; disabled only by an explicit env opt-out. */

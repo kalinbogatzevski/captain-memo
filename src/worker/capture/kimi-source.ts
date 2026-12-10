@@ -66,6 +66,10 @@ export function createKimiSource(opts: KimiSourceOptions): CaptureSource {
   const dir = opts.dir ?? env.CAPTAIN_MEMO_CAPTURE_KIMI_DIR ?? env.KIMI_SHARE_DIR ?? join(homedir(), '.kimi', 'sessions');
   // 2.x: where kimi-code itself keeps sessions. CAPTAIN_MEMO_CAPTURE_KIMI_DIR keeps its 1.x meaning and does not move this.
   const codeDir = opts.codeDir ?? join(env.KIMI_CODE_HOME || join(homedir(), '.kimi-code'), 'sessions');
+  // The backfill cutoff is keyed per directory: the stored 'kimi' cutoff belongs to the 1.x dir, and a host that captured
+  // 1.x and later gets 2.x would otherwise summarise every 2.x session newer than it in one burst. So 2.x has its own key
+  // (by path, as codex does for a non-default dir) and seeds "now" when the dir first appears; 1.x keeps 'kimi' untouched.
+  const codeKey = `kimi:${codeDir}`;
   const warn = opts.warn ?? ((m: string) => console.warn(m));
   const warned = new Set<string>();
   const quiesceMs = opts.quiesceMs ?? Number(env.CAPTAIN_MEMO_CAPTURE_QUIESCE_MS ?? DEFAULT_QUIESCE_MS);
@@ -193,22 +197,23 @@ export function createKimiSource(opts: KimiSourceOptions): CaptureSource {
     id: 'kimi' as CaptureSource['id'],
     available: () => existsSync(dir) || existsSync(codeDir),
     describe: () => `${dir} + ${codeDir}`,
+    extraCutoffKeys: () => (existsSync(codeDir) ? [codeKey] : []),
     enabled: () => (env.CAPTAIN_MEMO_CAPTURE_KIMI ?? '1') !== '0',
 
     discover(): SessionRef[] {
-      const files: Array<[path: string, sessionId: string]> = [];
+      const files: Array<[path: string, sessionId: string, cutoffKey?: string]> = [];
       const legacy: string[] = [];
       walk(dir, legacy);
       for (const path of legacy) files.push([path, basename(dirname(path))]);
       // sessions/<workDirKey>/<sessionId>/agents/main/wire.jsonl, three levels deep (not a walk: the home also holds
       // credentials/ and blobs). The main agent only: sub-agent transcripts are agents/<id>/wire.jsonl, not captured yet.
-      for (const sdir of subdirs(codeDir).flatMap(subdirs)) files.push([join(sdir, 'agents', 'main', WIRE), basename(sdir)]);
+      for (const sdir of subdirs(codeDir).flatMap(subdirs)) files.push([join(sdir, 'agents', 'main', WIRE), basename(sdir), codeKey]);
       const refs: SessionRef[] = [];
-      for (const [path, sessionId] of files) {
+      for (const [path, sessionId, cutoffKey] of files) {
         let st;
         try { st = statSync(path); } catch { continue; }
         if (now() - st.mtimeMs < quiesceMs) continue;
-        refs.push({ sessionId, path, marker: `${Math.floor(st.mtimeMs)}:${st.size}`, mtimeEpoch: Math.floor(st.mtimeMs / 1000) });
+        refs.push({ sessionId, path, marker: `${Math.floor(st.mtimeMs)}:${st.size}`, mtimeEpoch: Math.floor(st.mtimeMs / 1000), ...(cutoffKey && { cutoffKey }) });
       }
       return refs;
     },

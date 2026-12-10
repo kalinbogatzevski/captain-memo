@@ -297,6 +297,7 @@ function driven() {
   const m = mount();
   const state = new CaptureState(join(mkdtempSync(join(tmpdir(), 'cm-cap-kimi2-')), 's.db'));
   state.ensureCutoff('kimi', 0);
+  state.ensureCutoff(`kimi:${m.codeDir}`, 0); // 2.x has its own cutoff key
   const out: RawObservationEvent[] = [];
   const tick = async () => { out.length = 0; await runCaptureTick({ sources: [m.src], state, enqueue: (e) => out.push(e), now: () => 1_900_000_000_000 }); return prompts(out); };
   return { w, ...m, state, tick };
@@ -364,6 +365,7 @@ test('kimi: a machine with both layouts captures each session once, and a 1.x cu
   const src = createKimiSource({ projectId: 'proj', quiesceMs: 0, now: () => Date.now() + 10_000, env: { KIMI_CODE_HOME: home, CAPTAIN_MEMO_CAPTURE_KIMI_DIR: legacyDir } });
   const state = new CaptureState(join(mkdtempSync(join(tmpdir(), 'cm-cap-both-')), 's.db'));
   state.ensureCutoff('kimi', 0);
+  state.ensureCutoff(`kimi:${join(home, 'sessions')}`, 0);
   const out: RawObservationEvent[] = [];
   const tick = () => runCaptureTick({ sources: [src], state, enqueue: (e) => out.push(e), now: () => 1_900_000_000_000 });
   await tick();
