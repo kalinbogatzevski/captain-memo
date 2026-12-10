@@ -170,3 +170,10 @@ test('no login (token source missing) does not throw — agy surfaces its own au
     expect(existsSync(join(root, 'h', '.gemini', 'antigravity-cli', 'antigravity-oauth-token'))).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('agy transport — the child env carries AGY_CLI_DISABLE_AUTO_UPDATE=1 (#916)', async () => {
+  const fake = fakeSpawn(JSON_OUT);
+  const t = createAgyTransport({ spawn: fake.spawn, skipHomeSetup: true });
+  await t({ model: 'Gemini 3.5 Flash (Low)', system: 's', user: 'u', max_tokens: 800 });
+  expect(fake.lastEnv!.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('1');
+});

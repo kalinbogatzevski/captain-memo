@@ -23,7 +23,7 @@ import { spawnSync } from 'child_process';
 import { printMiniBanner } from '../banner.ts';
 import { isWindows, isMac, homeOf, totalMemGb, diskFreeGb, whichBun as probeBun } from '../../shared/platform.ts';
 import { ensureExtensionCapableSqlite } from '../../shared/sqlite-extensions.ts';
-import { WORKER_ENV_PATH, CONFIG_DIR, LOGS_DIR, DATA_DIR, DEFAULT_WORKER_PORT, DEFAULT_CODEX_MODEL, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_CODE_MODEL } from '../../shared/paths.ts';
+import { WORKER_ENV_PATH, CONFIG_DIR, LOGS_DIR, DATA_DIR, DEFAULT_WORKER_PORT, DEFAULT_CODEX_MODEL, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_CODE_MODEL, AGY_CHILD_ENV } from '../../shared/paths.ts';
 import { backupWorkerEnv, restoreWorkerEnvBackup } from '../../shared/worker-env.ts';
 import { summarizerLogins, probeSummarizerLogins, type SummarizerLogins } from '../../shared/summarizer-login.ts';
 import { getServiceManager } from '../../services/service-manager/index.ts';
@@ -659,7 +659,7 @@ export function gatherConfig(existing?: Partial<WizardConfig>, opts?: InstallOpt
       undefined, nonInteractive, 'Antigravity model (leave as "default" to use your account default)',
       (existing?.summarizer === 'agy' ? existing?.summarizerModel : undefined) ?? DEFAULT_AGY_MODEL,
     );
-    const agyOk = spawnSync('agy', ['--version'], { stdio: 'ignore', shell: isWindows }).status === 0;
+    const agyOk = spawnSync('agy', ['--version'], { stdio: 'ignore', shell: isWindows, env: { ...process.env, ...AGY_CHILD_ENV } }).status === 0;
     if (!agyOk) warn('`agy` is not on PATH. Install the Antigravity CLI and run `agy` once to log in, or the summarizer stays idle.');
     else info('agy runs under an isolated $HOME — your real `agy --continue` history stays clean.');
   } else if (summarizer === 'claude-code') {

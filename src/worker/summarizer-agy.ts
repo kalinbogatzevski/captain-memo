@@ -54,7 +54,7 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync } fr
 import { killTree } from '../shared/kill-tree.ts';
 import { homedir } from 'os';
 import { join } from 'path';
-import { ACCOUNT_DEFAULT_MODEL, DATA_DIR } from '../shared/paths.ts';
+import { ACCOUNT_DEFAULT_MODEL, AGY_CHILD_ENV, DATA_DIR } from '../shared/paths.ts';
 import { isWindows } from '../shared/platform.ts';
 import { promptForSubprocess, type SummarizerTransport, type SummarizerTransportArgs, type SummarizerTransportResult } from './summarizer.ts';
 
@@ -159,7 +159,7 @@ export function createAgyTransport(opts: AgyTransportOptions = {}): SummarizerTr
       // agy is a Go binary using os.UserHomeDir(), which reads $HOME on POSIX but %USERPROFILE%
       // on Windows. Set BOTH so the isolated home takes effect on either platform — otherwise on
       // Windows agy would ignore HOME, fall back to the real profile, and pollute ~/.gemini.
-      env: { ...process.env as Record<string, string>, HOME: agyHome, USERPROFILE: agyHome },
+      env: { ...process.env as Record<string, string>, ...AGY_CHILD_ENV, HOME: agyHome, USERPROFILE: agyHome },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

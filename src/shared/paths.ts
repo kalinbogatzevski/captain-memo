@@ -130,6 +130,11 @@ export const DEFAULT_CODEX_FALLBACKS: string[] = [ACCOUNT_DEFAULT_MODEL];
 export const DEFAULT_AGY_MODEL = ACCOUNT_DEFAULT_MODEL;
 export const DEFAULT_AGY_FALLBACKS: string[] = [ACCOUNT_DEFAULT_MODEL];
 
+/** Set on EVERY agy process this captain starts (the summarizer, the installer's `agy --version`): agy replaces its own
+ *  binary in the background (1.2.10 became 1.2.11 under a rehearsal run, 25 Sep 2026), so a run could change under its
+ *  caller. */
+export const AGY_CHILD_ENV: Readonly<Record<string, string>> = { AGY_CLI_DISABLE_AUTO_UPDATE: '1' };
+
 /** Endpoint URL for openai-compatible provider. Required when provider=openai-compatible. */
 export const ENV_OPENAI_ENDPOINT = 'CAPTAIN_MEMO_OPENAI_ENDPOINT';
 /** Optional bearer token for openai-compatible provider (most local servers don't need this). */
