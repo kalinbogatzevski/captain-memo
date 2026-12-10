@@ -24,7 +24,7 @@ import {
   ENV_PROMOTE_MAX_PER_RUN, DEFAULT_PROMOTE_MAX_PER_RUN,
   ENV_REMEMBER_DEDUP_THRESHOLD, DEFAULT_REMEMBER_DEDUP_THRESHOLD,
   DEFAULT_HOOK_TIMEOUT_MS,
-  META_DB_PATH,
+  META_DB_PATH, DATA_DIR,
 } from '../../shared/paths.ts';
 import { isWindows } from '../../shared/platform.ts';
 import { VERSION } from '../../shared/version.ts';
@@ -36,6 +36,7 @@ import { accountFigures, ageText, hostClaudeAccountEnv, pickableClaudeAccounts, 
 import { CODEX_TOOL_NAMES, codexApprovalState, codexConfigPath, codexHomeDir, geminiHooksToggleRejected } from '../cross-ai.ts';
 import { WINDOWS_SHIM_FIX, windowsCliShimPath, windowsShimState } from '../../shared/windows-shim.ts';
 import { WORKER_TOKEN_PATH, readWorkerToken, workerAuthHeaders, type TokenlessRow } from '../../shared/worker-auth.ts';
+import { defenderAddCommand, defenderTargets, defenderVerdict, readDefenderExclusions, type DefenderRead } from '../../shared/defender-exclusions.ts';
 
 // Lookup a single key from worker.env (CONFIG_DIR per platform, then the /etc
 // system-mode fallback on Linux — workerEnvPaths() supplies the right list).
@@ -48,7 +49,8 @@ function readWorkerEnvVar(key: string): string | null {
   return null;
 }
 
-type Status = 'PASS' | 'WARN' | 'FAIL';
+/** INFO: worth saying, never a problem: no icon of alarm, not counted in the fail/warn tally, and it does not stop "All systems healthy". */
+type Status = 'PASS' | 'WARN' | 'FAIL' | 'INFO';
 
 export interface Check {
   name: string;
@@ -941,6 +943,29 @@ function checkWindowsShim(): void {
   if (check) record(check);
 }
 
+/** The `defender` row: are Captain Memo's folders on Microsoft Defender's exclusion list? Advice only, so INFO or PASS, never WARN/FAIL
+ *  (an owner who declined the offer must not see a warning on every run). "Not excluded" is said ONLY when the list was fully readable
+ *  (an elevated shell); from a normal one it is "cannot tell". The fix line is shown whenever the answer is not "covered". */
+export function defenderCheck(read: DefenderRead, targets: readonly string[]): Check {
+  const name = 'defender exclusions';
+  const v = defenderVerdict(read, targets);
+  const remedy = `optional, in an Administrator PowerShell: ${defenderAddCommand(targets)}`;
+  switch (v.kind) {
+    case 'covered': return { name, status: 'PASS', detail: 'Defender is told to skip the data, bun and checkout folders' };
+    case 'missing': return { name, status: 'INFO', detail: `Defender scans every write in ${v.missing.join(', ')} (not on its exclusion list), which slows indexing and \`bun install\``, remedy };
+    case 'unknown': return { name, status: 'INFO', detail: 'cannot tell whether Defender skips the data, bun and checkout folders: only an Administrator PowerShell can read its exclusion list', remedy };
+    // Quiet about the failure, but the line stays: the read can fail for reasons that say nothing about whether Defender is the antivirus.
+    case 'unavailable': return { name, status: 'INFO', detail: `Defender exclusions not readable here (${v.why}); skipped`, remedy: `optional, if Microsoft Defender is your antivirus, in an Administrator PowerShell: ${defenderAddCommand(targets)}` };
+  }
+}
+
+function checkDefender(): void {
+  if (!isWindows) return;
+  // The data dir the WORKER writes to is the one in its worker.env (what install wrote); this shell's own override is only the fallback.
+  const dataDir = readWorkerEnvVar('CAPTAIN_MEMO_DATA_DIR')?.trim() || DATA_DIR;
+  record(defenderCheck(readDefenderExclusions(), defenderTargets({ dataDir, repoRoot: join(import.meta.dir, '../../..') })));
+}
+
 /** Every Gemini outside 0.24-0.25 rejects the boolean `hooks.enabled` that connect wrote before it read the version
  *  (0.26+ prints "Invalid configuration" at every start) until connect rewrites it. Silent when there is nothing to report.
  *  0.22 and 0.23 can never be flagged here: with that key present their `gemini --version` exits 52 with empty stdout
@@ -1265,7 +1290,7 @@ function checkStalePluginRoots(): void {
 }
 
 function statusIcon(s: Status): string {
-  return s === 'PASS' ? '\x1b[32m✓\x1b[0m' : s === 'WARN' ? '\x1b[33m!\x1b[0m' : '\x1b[31m✗\x1b[0m';
+  return s === 'PASS' ? '\x1b[32m✓\x1b[0m' : s === 'WARN' ? '\x1b[33m!\x1b[0m' : s === 'INFO' ? '\x1b[36mi\x1b[0m' : '\x1b[31m✗\x1b[0m';
 }
 
 interface MigrationDbReport {
@@ -1428,6 +1453,7 @@ export async function doctorCommand(_args: string[]): Promise<number> {
   checkCheckout();
   checkConfig();
   checkWindowsShim();
+  checkDefender();
   checkRemember();
   checkCodexApprovals();
   checkCodexHome();

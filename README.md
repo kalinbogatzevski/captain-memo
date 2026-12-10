@@ -317,6 +317,16 @@ If Claude Code is in a restrictive permission mode (e.g. "don't ask") and the pl
 
 `settings.json` is read at session start, so **restart the CLI after editing it.**
 
+#### Optional: tell Microsoft Defender to skip Captain Memo's folders
+
+Defender scans every file Captain Memo writes, and `~/.captain-memo` (the database and the search index, often over a gigabyte) is written all the time, so indexing and `bun install` run slower than they need to. On one Windows captain, excluding the build folders halved a build. The installer offers this at the end (default no; a headless `install --yes` only prints the command), and `captain-memo doctor` has a `defender exclusions` row. To do it yourself, open an **Administrator** PowerShell and run the line doctor prints. It looks like this, with your real paths:
+
+```powershell
+Add-MpPreference -ExclusionPath 'C:\Users\you\.captain-memo','C:\Users\you\.bun','C:\path\to\captain-memo'
+```
+
+It excludes those three folders (the data folder in use, Bun's install folder, where `bun install` caches packages, and your checkout) and nothing else: no process, so Defender keeps scanning every Bun program. Files in an excluded folder are not scanned, so only do this on a machine you trust. Defender only shows its exclusion list to an Administrator PowerShell, so from a normal one doctor says it cannot tell instead of guessing; it never fails because of this row. To undo it: `Remove-MpPreference -ExclusionPath <the same paths>`.
+
 ### WSL2 fallback
 
 If you'd rather not run the native path — or you want the local Python sidecar with zero native-Windows work — run Captain Memo inside **WSL2** and treat it as a Linux box:

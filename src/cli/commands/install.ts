@@ -29,6 +29,7 @@ import { summarizerLogins, probeSummarizerLogins, type SummarizerLogins } from '
 import { getServiceManager } from '../../services/service-manager/index.ts';
 import type { ServiceManager, ServiceSpec } from '../../services/service-manager/types.ts';
 import { windowsCliShimPath } from '../../shared/windows-shim.ts';
+import { applyDefenderExclusions, defenderAddCommand, defenderExplanation, defenderTargets, defenderVerdict, readDefenderExclusions, type DefenderRead } from '../../shared/defender-exclusions.ts';
 import { grantPluginToolPermissions } from './install-hooks.ts';
 import { getEmbedderInstaller } from '../../services/embedder-installer/index.ts';
 import { connectCrossAi, printConnectReport, PROBE_CLEAR } from '../cross-ai.ts';
@@ -1204,6 +1205,31 @@ export async function installWindowsServiceAndShim(
   return taskFailure;
 }
 
+/** Windows install, last step (#205): offer to put Captain Memo's folders on Defender's exclusion list. Opt-in, default NO, and it
+ *  never elevates: from a normal shell the answer is the command for the user to run in an Administrator PowerShell; only an install
+ *  that is ALREADY elevated runs it, and only after a yes. Silent only when the folders are already covered: a read that failed says
+ *  nothing about whether Defender is the antivirus, and an offer that defaults to no costs a person with another antivirus one keypress.
+ *  A headless install (--yes, or no TTY) does not ask: it prints the command once. */
+export function offerDefenderExclusions(o: {
+  read: DefenderRead; targets: string[]; nonInteractive: boolean; confirm: () => boolean; apply: (paths: string[]) => boolean;
+}): 'skipped' | 'declined' | 'applied' | 'advised' {
+  const v = defenderVerdict(o.read, o.targets);
+  if (v.kind === 'covered') return 'skipped';
+  header('Windows Defender (optional)');
+  const line = `    ${defenderAddCommand(o.targets)}`;
+  if (o.nonInteractive) {
+    info('Optional, Windows Defender: it scans every write to the folders Captain Memo uses, which slows indexing. To exclude only these folders, run this in an Administrator PowerShell:');
+    info(line);
+    return 'advised';
+  }
+  info(defenderExplanation(o.targets));
+  if (!o.confirm()) { info('Skipped. `captain-memo doctor` shows the command whenever you want it.'); return 'declined'; }
+  if (o.read.ok && o.read.admin && o.apply(o.targets)) { ok('Defender now skips those folders'); return 'applied'; }
+  info('Run this in an Administrator PowerShell:');
+  info(line);
+  return 'advised';
+}
+
 async function installWindows(args: string[], opts: InstallOptions): Promise<number> {
   printMiniBanner();
 
@@ -1375,6 +1401,11 @@ async function installWindows(args: string[], opts: InstallOptions): Promise<num
 
   header('Wiring other AI tools (shared memory)');
   wireCrossAi(opts);
+
+  offerDefenderExclusions({
+    read: readDefenderExclusions(), targets: defenderTargets({ dataDir: DATA_DIR, repoRoot: INSTALL_DIR }), nonInteractive: opts.nonInteractive,
+    confirm: () => askYesNo('Exclude those folders from Defender scanning?', false), apply: applyDefenderExclusions,
+  });
 
   // Reported LAST, so it is the last thing on screen, and exits non-zero: the install did not finish what it set out to do.
   if (workerTaskFailure) {
