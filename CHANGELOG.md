@@ -7,6 +7,11 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.63.1] — 2026-12-10
+
+### Changed
+- The vector index now splits oversized clusters by default (`CAPTAIN_MEMO_IVF_REGROW_RATIO` = 3; `0` turns it off). Measured on an idle box on a copy of a 400k-vector store: it adds 8% to a first build and leaves no cluster past 900 vectors with recall unchanged; on a store that grew without it, search went from 483 ms to 154 ms p50 and was never slower while the split ran. A large existing store splits in the background over a few hours.
+
 ### Fixed
 - Stopping the worker while a Forget cleanup is running no longer throws "Cannot use a closed database": stop() waits for the cleanup, and what is left resumes at the next start.
 
