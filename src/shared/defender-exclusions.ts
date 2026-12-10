@@ -8,7 +8,9 @@
 // The one thing that makes this tricky is that the exclusion list is readable only from an elevated shell. Get-MpPreference
 // from a normal one returns nothing, or a single "N/A: Must be an administrator to view exclusions" entry (from memory of how
 // Windows answers; not re-checked on a Windows box from here, so the code treats an empty list and that marker the same way).
-// So "no entry for this folder" proves nothing unless the reader was elevated: defenderVerdict says "unknown", never "missing".
+// So "no entry for this folder" proves nothing unless the reader was elevated AND the list shows entries: an elevated shell is not
+// enough either, since the HideExclusionsFromLocalAdmins policy hides the list from administrators too, and a hidden list looks
+// exactly like an empty one. defenderVerdict says "unknown", never "missing", unless it can see at least one real entry.
 import { spawnSync } from 'child_process';
 import { homedir } from 'os';
 import { win32 } from 'path';
@@ -22,14 +24,19 @@ export type DefenderVerdict =
   | { kind: 'unknown'; uncovered: string[] }           // cannot tell: the list is hidden from this shell, or has entries we cannot resolve
   | { kind: 'unavailable'; why: string };              // no Defender, no PowerShell, the cmdlet failed or timed out
 
-/** The folders Captain Memo writes into, in the order the advice names them: the data dir actually in use, bun's install root
- *  (where `bun install` writes its package cache: BUN_INSTALL, else ~/.bun, which is how bun itself resolves it, so this does not
- *  look at process.execPath) and the checkout this code runs from. Windows paths; `win32` so it can be tested anywhere. */
-export function defenderTargets(o: { dataDir: string; repoRoot: string; env?: Record<string, string | undefined>; home?: string }): string[] {
+/** The folders Captain Memo writes into, in the order the advice names them: the data dir actually in use, bun's install root(s)
+ *  and the checkout this code runs from. Bun's root is BUN_INSTALL, else ~/.bun (where `bun install` keeps its package cache), and
+ *  also the root the running bun.exe sits in when it lives in a `bin` folder (`<root>\bin\bun.exe`, the layout bun's own
+ *  installer makes) and that root is not already listed: a bun placed elsewhere would otherwise be left out. A bun that is not in
+ *  a `bin` folder (scoop, winget shims) adds nothing: its folder is not an install root and the cache still follows BUN_INSTALL/~/.bun.
+ *  Windows paths; `win32` so it can be tested anywhere. */
+export function defenderTargets(o: { dataDir: string; repoRoot: string; env?: Record<string, string | undefined>; home?: string; execPath?: string }): string[] {
   const env = o.env ?? process.env;
   const bun = env.BUN_INSTALL || win32.join(o.home ?? homedir(), '.bun');
+  const exeDir = win32.dirname((o.execPath ?? process.execPath).replace(/\//g, '\\'));
+  const exeRoot = win32.basename(exeDir).toLowerCase() === 'bin' ? win32.dirname(exeDir) : '';
   const seen = new Set<string>();
-  return [o.dataDir, bun, o.repoRoot].filter((p) => { const k = norm(p); return seen.has(k) ? false : (seen.add(k), true); });
+  return [o.dataDir, bun, exeRoot, o.repoRoot].filter((p) => { if (!p) return false; const k = norm(p); return seen.has(k) ? false : (seen.add(k), true); });
 }
 
 /** Case-insensitive, `/` = `\`, no trailing slash: how Windows compares folder paths. */
@@ -47,9 +54,10 @@ export function defenderVerdict(read: DefenderRead, targets: readonly string[]):
   if (!read.ok) return { kind: 'unavailable', why: read.why };
   const uncovered = targets.filter((t) => !isCovered(t, read.entries));
   if (uncovered.length === 0) return { kind: 'covered' };   // an entry that is there is proof whoever read it
-  // An entry that is NOT there is proof only from an elevated reader, with nothing hidden and nothing we cannot expand
-  // (`%USERPROFILE%\...`, `C:\Users\*\.bun`): any of those and the folder may well be covered.
-  const complete = read.admin && !read.entries.some((e) => /^n\/a/i.test(e) || /[%*?]/.test(e));
+  // An entry that is NOT there is proof only from an elevated reader that SAW a list: with the HideExclusionsFromLocalAdmins policy
+  // even an administrator gets an empty list, which looks exactly like "nothing excluded", so an empty one is "cannot tell". And
+  // nothing hidden, nothing we cannot expand (`%USERPROFILE%\...`, `C:\Users\*\.bun`): any of those and the folder may be covered.
+  const complete = read.admin && read.entries.length > 0 && !read.entries.some((e) => /^n\/a/i.test(e) || /[%*?]/.test(e));
   return complete ? { kind: 'missing', missing: uncovered } : { kind: 'unknown', uncovered };
 }
 

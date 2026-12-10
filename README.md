@@ -325,7 +325,7 @@ Defender scans every file Captain Memo writes, and `~/.captain-memo` (the databa
 Add-MpPreference -ExclusionPath 'C:\Users\you\.captain-memo','C:\Users\you\.bun','C:\path\to\captain-memo'
 ```
 
-It excludes those three folders (the data folder in use, Bun's install folder, where `bun install` caches packages, and your checkout) and nothing else: no process, so Defender keeps scanning every Bun program. Files in an excluded folder are not scanned, so only do this on a machine you trust. Defender only shows its exclusion list to an Administrator PowerShell, so from a normal one doctor says it cannot tell instead of guessing; it never fails because of this row. To undo it: `Remove-MpPreference -ExclusionPath <the same paths>`.
+It excludes those three folders (the data folder in use, Bun's install folder, where `bun install` caches packages (plus the folder your `bun.exe` sits in, if it is somewhere else), and your checkout) and nothing else: no process, so Defender keeps scanning every Bun program. Files in an excluded folder are not scanned, so only do this on a machine you trust. Defender only shows its exclusion list to an Administrator PowerShell, so from a normal one, or when the list comes back empty (a policy can hide it even from administrators), doctor says it cannot tell instead of guessing; it never fails because of this row. To undo it: `Remove-MpPreference -ExclusionPath <the same paths>`.
 
 ### WSL2 fallback
 

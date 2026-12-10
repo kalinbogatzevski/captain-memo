@@ -7,7 +7,7 @@ import {
   applyDefenderExclusions, defenderAddCommand, defenderExplanation, defenderTargets, defenderVerdict, isCovered,
   parseDefenderOutput, readDefenderExclusions, type DefenderRead,
 } from '../../src/shared/defender-exclusions.ts';
-import { defenderCheck } from '../../src/cli/commands/doctor.ts';
+import { defenderCheck, defenderRow } from '../../src/cli/commands/doctor.ts';
 import { offerDefenderExclusions } from '../../src/cli/commands/install.ts';
 
 const DATA = 'C:\\Users\\kalin\\.captain-memo';
@@ -37,10 +37,18 @@ test('isCovered: exact, parent folder, case, slashes and trailing slashes; a sib
 // ── which folders ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('defenderTargets: the data dir in use, then bun\'s install root (BUN_INSTALL, else ~/.bun), then the checkout; duplicates dropped', () => {
-  expect(defenderTargets({ dataDir: DATA, repoRoot: CLONE, env: {}, home: 'C:\\Users\\kalin' })).toEqual([DATA, BUN, CLONE]);
-  expect(defenderTargets({ dataDir: 'D:\\cm-data', repoRoot: CLONE, env: { BUN_INSTALL: 'D:\\tools\\.bun' }, home: 'C:\\Users\\kalin' }))
+  const home = 'C:\\Users\\kalin';
+  const exe = `${BUN}\\bin\\bun.exe`;
+  expect(defenderTargets({ dataDir: DATA, repoRoot: CLONE, env: {}, home, execPath: exe })).toEqual([DATA, BUN, CLONE]);
+  expect(defenderTargets({ dataDir: 'D:\\cm-data', repoRoot: CLONE, env: { BUN_INSTALL: 'D:\\tools\\.bun' }, home, execPath: 'D:\\tools\\.bun\\bin\\bun.exe' }))
     .toEqual(['D:\\cm-data', 'D:\\tools\\.bun', CLONE]);
-  expect(defenderTargets({ dataDir: DATA, repoRoot: 'c:\\users\\KALIN\\.captain-memo\\', env: {}, home: 'C:\\Users\\kalin' })).toEqual([DATA, BUN]);
+  expect(defenderTargets({ dataDir: DATA, repoRoot: 'c:\\users\\KALIN\\.captain-memo\\', env: {}, home, execPath: exe })).toEqual([DATA, BUN]);
+});
+
+test('defenderTargets: a bun placed elsewhere (<root>\\bin\\bun.exe, no BUN_INSTALL) adds its root; a bun outside a bin folder adds nothing', () => {
+  const home = 'C:\\Users\\kalin';
+  expect(defenderTargets({ dataDir: DATA, repoRoot: CLONE, env: {}, home, execPath: 'D:/tools/bun/bin/bun.exe' })).toEqual([DATA, BUN, 'D:\\tools\\bun', CLONE]);
+  expect(defenderTargets({ dataDir: DATA, repoRoot: CLONE, env: {}, home, execPath: 'C:\\Users\\kalin\\scoop\\apps\\bun\\current\\bun.exe' })).toEqual([DATA, BUN, CLONE]);
 });
 
 // ── parsing what PowerShell printed ────────────────────────────────────────────────────────────────────────────────────────────
@@ -73,7 +81,7 @@ test('verdict: every folder listed (or under a listed folder) is covered, whoeve
 
 test('verdict: "not excluded" only from a fully readable list', () => {
   expect(defenderVerdict(admin('C:\\Windows'), TARGETS)).toEqual({ kind: 'missing', missing: TARGETS });
-  expect(defenderVerdict(admin(), TARGETS)).toEqual({ kind: 'missing', missing: TARGETS });                  // an elevated, genuinely empty list
+  expect(defenderVerdict(admin('C:\\Windows'), TARGETS).kind).toBe('missing');
   expect(defenderVerdict(admin(DATA, BUN), TARGETS)).toEqual({ kind: 'missing', missing: [CLONE] });
 });
 
@@ -83,6 +91,10 @@ test('verdict: without admin the answer is "cannot tell", never "not excluded" (
   expect(defenderVerdict(normalUser(DATA), TARGETS)).toEqual({ kind: 'unknown', uncovered: [BUN, CLONE] });
   // the marker wins even if the shell claims to be elevated
   expect(defenderVerdict(admin('N/A: Must be an administrator to view exclusions'), TARGETS).kind).toBe('unknown');
+});
+
+test('verdict: an elevated shell that sees an EMPTY list cannot tell (HideExclusionsFromLocalAdmins looks the same as no exclusions)', () => {
+  expect(defenderVerdict(admin(), TARGETS)).toEqual({ kind: 'unknown', uncovered: TARGETS });
 });
 
 test('verdict: an entry we cannot resolve (%VAR%, wildcard) means "cannot tell" rather than "missing"', () => {
@@ -139,7 +151,7 @@ test('doctor row: PASS when covered; INFO with the admin line otherwise (also wh
   const line = defenderAddCommand(TARGETS);
   const covered = defenderCheck(admin(...TARGETS), TARGETS);
   expect(covered.status).toBe('PASS');
-  expect(covered.remedy).toBeUndefined();
+  expect(covered.detail).toContain(line);                      // a PASS row's remedy is never printed, so the line rides in the detail
 
   const missing = defenderCheck(admin(DATA), TARGETS);
   expect(missing.status).toBe('INFO');
@@ -164,6 +176,27 @@ test('doctor row: PASS when covered; INFO with the admin line otherwise (also wh
   for (const read of [admin(), normalUser(), { ok: false, why: 'x' } as DefenderRead, admin('N/A: hidden')]) {
     expect(['PASS', 'INFO']).toContain(defenderCheck(read, TARGETS).status);
   }
+});
+
+test('doctor row: a quoted CAPTAIN_MEMO_DATA_DIR from worker.env is read the way the worker reads it (no quotes in the verdict or the line)', () => {
+  const row = defenderRow({ win: true, envVar: () => 'D:\\Memo Data', read: () => admin() });
+  expect(row!.remedy).toContain("'D:\\Memo Data'");
+  expect(row!.remedy).not.toMatch(/["']["']|"/);
+  // and the loader itself: the real readWorkerEnvVar strips one pair of quotes, same as shared/worker-env.ts
+  const src = readFileSync(join(import.meta.dir, '../../src/cli/commands/doctor.ts'), 'utf-8');
+  expect(src).toMatch(/function readWorkerEnvVar[\s\S]*?replace\(\/\^\(\["'\]\)/);
+});
+
+test('doctor row: silent off Windows', () => {
+  expect(defenderRow({ win: false, read: () => { throw new Error('must not be read'); } })).toBeNull();
+});
+
+test('wiring: doctorCommand records the row and installWindows makes the offer (removing either call fails here)', () => {
+  const doctor = readFileSync(join(import.meta.dir, '../../src/cli/commands/doctor.ts'), 'utf-8');
+  expect(doctor).toMatch(/async function doctorCommand[\s\S]*?\n  checkDefender\(\);/);
+  const install = readFileSync(join(import.meta.dir, '../../src/cli/commands/install.ts'), 'utf-8');
+  const win = install.slice(install.indexOf('async function installWindows('));
+  expect(win).toMatch(/offerDefenderExclusions\(\{[\s\S]*?nonInteractive: opts\.nonInteractive/);
 });
 
 // ── the installer offer ────────────────────────────────────────────────────────────────────────────────────────────────────────

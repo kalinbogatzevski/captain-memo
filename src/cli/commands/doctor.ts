@@ -44,7 +44,8 @@ function readWorkerEnvVar(key: string): string | null {
   for (const path of workerEnvPaths()) {
     if (!existsSync(path)) continue;
     const m = readFileSync(path, 'utf-8').match(new RegExp(`^${key}=(.+)$`, 'm'));
-    if (m) return m[1] ?? null;
+    // The worker's loader (shared/worker-env.ts) strips one pair of surrounding quotes; a path with a space is written that way.
+    if (m) return m[1]?.trim().replace(/^(["'])(.*)\1$/, '$2') ?? null;
   }
   return null;
 }
@@ -951,7 +952,8 @@ export function defenderCheck(read: DefenderRead, targets: readonly string[]): C
   const v = defenderVerdict(read, targets);
   const remedy = `optional, in an Administrator PowerShell: ${defenderAddCommand(targets)}`;
   switch (v.kind) {
-    case 'covered': return { name, status: 'PASS', detail: 'Defender is told to skip the data, bun and checkout folders' };
+    // The line is printed here too (the remedy of a PASS row is hidden): it is how to redo it after a folder moves.
+    case 'covered': return { name, status: 'PASS', detail: `Defender is told to skip the data, bun and checkout folders (if one moves, in an Administrator PowerShell: ${defenderAddCommand(targets)})` };
     case 'missing': return { name, status: 'INFO', detail: `Defender scans every write in ${v.missing.join(', ')} (not on its exclusion list), which slows indexing and \`bun install\``, remedy };
     case 'unknown': return { name, status: 'INFO', detail: 'cannot tell whether Defender skips the data, bun and checkout folders: only an Administrator PowerShell can read its exclusion list', remedy };
     // Quiet about the failure, but the line stays: the read can fail for reasons that say nothing about whether Defender is the antivirus.
@@ -959,11 +961,17 @@ export function defenderCheck(read: DefenderRead, targets: readonly string[]): C
   }
 }
 
-function checkDefender(): void {
-  if (!isWindows) return;
+/** Windows only; the deps are injectable so the test can drive the real path (worker.env value in, the row out) without PowerShell. */
+export function defenderRow(deps: { win?: boolean; envVar?: (k: string) => string | null; read?: () => DefenderRead } = {}): Check | null {
+  if (!(deps.win ?? isWindows)) return null;
   // The data dir the WORKER writes to is the one in its worker.env (what install wrote); this shell's own override is only the fallback.
-  const dataDir = readWorkerEnvVar('CAPTAIN_MEMO_DATA_DIR')?.trim() || DATA_DIR;
-  record(defenderCheck(readDefenderExclusions(), defenderTargets({ dataDir, repoRoot: join(import.meta.dir, '../../..') })));
+  const dataDir = (deps.envVar ?? readWorkerEnvVar)('CAPTAIN_MEMO_DATA_DIR') || DATA_DIR;
+  return defenderCheck((deps.read ?? readDefenderExclusions)(), defenderTargets({ dataDir, repoRoot: join(import.meta.dir, '../../..') }));
+}
+
+function checkDefender(): void {
+  const row = defenderRow();
+  if (row) record(row);
 }
 
 /** Every Gemini outside 0.24-0.25 rejects the boolean `hooks.enabled` that connect wrote before it read the version
