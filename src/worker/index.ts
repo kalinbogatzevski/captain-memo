@@ -974,7 +974,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     const documentId = meta.upsertDocument({
       source_path: synthesizedPath,
       channel: 'observation',
-      project_id: opts.projectId,
+      project_id: obs.project_id,
       sha: sha256Hex(JSON.stringify(obs)),
       mtime_epoch: obs.created_at_epoch,
       metadata: {
@@ -3658,7 +3658,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
                   const documentId = meta.upsertDocument({
                     source_path: p.sourcePath,
                     channel: 'observation',
-                    project_id: opts.projectId,
+                    project_id: p.obs.project_id,
                     sha: sha256Hex(JSON.stringify(p.obs)),
                     mtime_epoch: p.obs.created_at_epoch,
                     metadata: {
