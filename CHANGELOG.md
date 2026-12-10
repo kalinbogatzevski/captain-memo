@@ -7,6 +7,16 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.64.0] — 2026-12-10
+
+### Added
+- Windows: doctor has a `defender` row that says whether Captain Memo's folders (the data dir in use, Bun's folder, the checkout) are on Microsoft Defender's exclusion list, and always prints the one Administrator `Add-MpPreference -ExclusionPath ...` line that adds them. The list is readable only from an elevated shell (and a policy can hide it from administrators too), so without a visible list the row says it cannot tell, never "not excluded". The installer offers the same, default no. Folders only: never the `bun.exe` process.
+
+### Fixed
+- Observation documents are stored under the observation's own project, not the worker's: `documents.project_id` was the worker's project for every observation (ingest and `/reindex`). Rows already stored keep the old value until a forced reindex.
+- The agy summarizer and the installer's agy check run with `AGY_CLI_DISABLE_AUTO_UPDATE=1`: agy replaces its own binary in the background, so a run could change under its caller.
+- kimi 2.x sessions have their own backfill cutoff: a host that captured kimi 1.x and later gets kimi 2.x no longer summarises every 2.x session newer than the old 1.x cutoff in one burst. The 2.x folder seeds "now" when it first appears; the 1.x cutoff is untouched.
+
 ## [0.63.1] — 2026-12-10
 
 ### Changed
