@@ -7,6 +7,11 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.66.3] — 2026-12-11
+
+### Fixed
+- The plugin icon carried the image generator's provenance manifest (C2PA), whose bytes the plugin directory's scan read as a download-and-execute shell pattern. The icon is now a plain 512 × 512 PNG with no metadata, 394 KB instead of 1.3 MB.
+
 ## [0.66.2] — 2026-12-11
 
 ### Added
