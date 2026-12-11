@@ -37,18 +37,33 @@ const obsHit = (over: Partial<EnvelopeHit> = {}): EnvelopeHit => ({
   ...over,
 });
 
-test('formatEnvelope — empty hits emits empty-state envelope with hit_count=0', () => {
+test('formatEnvelope — no hits and no flags injects nothing', () => {
   const out = formatEnvelope({
     project_id: 'acme-app',
     budget_tokens: 4000,
     hits: [],
     degradation_flags: [],
   });
+  expect(out).toEqual({ envelope: '', hit_count: 0, used_tokens: 0, rendered_ids: [] });
+});
+
+test('formatEnvelope — no hits but a degradation flag still goes out, so a degraded recall stays visible', () => {
+  const out = formatEnvelope({ project_id: 'acme-app', budget_tokens: 4000, hits: [], degradation_flags: ['embedder=down'] });
   expect(out.envelope).toContain('<memory-context');
   expect(out.envelope).toContain('project="acme-app"');
   expect(out.envelope).toContain('k="0"');
+  expect(out.envelope).toContain('flag="embedder=down"');
   expect(out.envelope).toContain('</memory-context>');
   expect(out.hit_count).toBe(0);
+});
+
+test('formatEnvelope — header: leads to check, the user did not type it, no budget number in the tag', () => {
+  const out = formatEnvelope({ project_id: 'p', budget_tokens: 4000, hits: [memoryHit()], degradation_flags: [] });
+  expect(out.envelope).toContain('the user did not type or see it');
+  expect(out.envelope).toContain('treat them as leads');
+  expect(out.envelope).toContain('neither these items nor your own reads show');
+  expect(out.envelope).not.toContain('budget-tokens');
+  expect(out.envelope).not.toMatch(/\b(ONLY|NOT)\b/);
 });
 
 test('formatEnvelope — groups hits by channel in fixed order memory, skill, observation', () => {
@@ -194,9 +209,10 @@ test('formatEnvelope — over budget every hit that won a slot renders; a rank-1
 test('formatEnvelope — a hit whose header does not fit is dropped whole, lowest-ranked first; k=, hit_count and "(N results)" count what rendered', () => {
   const obs = obsHit({ title: 'rank one observation' });
   const hits = [obs, dense(1), dense(2), dense(3), dense(4)];
-  const out = formatEnvelope({ project_id: 'p', budget_tokens: 320, degradation_flags: [], hits });
+  // 269 = the old 320 less the 51 tokens the shorter header and tag saved (170 -> 119): at 320 every hit now fits.
+  const out = formatEnvelope({ project_id: 'p', budget_tokens: 269, degradation_flags: [], hits });
   const n = out.rendered_ids.length;
-  expect(countTokens(out.envelope)).toBeLessThanOrEqual(320);
+  expect(countTokens(out.envelope)).toBeLessThanOrEqual(269);
   expect(n).toBeGreaterThan(1); expect(n).toBeLessThan(5);
   expect(out.rendered_ids).toEqual(hits.slice(0, n).map((h) => h.doc_id));
   expect(out.envelope).toContain('"rank one observation"');

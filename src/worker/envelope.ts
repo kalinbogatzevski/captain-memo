@@ -26,23 +26,17 @@ export interface FormatEnvelopeResult {
   rendered_ids: string[];
 }
 
-// HEADER instructs the model to ground its answer in the retrieved items
-// and to refuse extrapolation. Permissive language ("treat as background
-// knowledge") lets the model embellish with plausible-but-unverified
-// details — the classic RAG confabulation tail. This wording requires
-// explicit grounding and provides an "I don't know" escape path.
+// HEADER: the items are leads, not the only allowed source. The 2026-05-08 wording ("use ONLY the information
+// below", a canned "I don't have specific information" answer) was written against one confabulated service name
+// on an older model; read literally by a tool-using agent it stops a lookup and forbids stating a path it just read.
+// What stays from it is the anti-confabulation core: no specifics that neither the items nor the session's own reads
+// show, and a cite for what came from memory. The "not typed by the user" line keeps recalled text from being taken
+// as the user's words.
 const HEADER_LINES = [
-  `The following items were retrieved automatically based on the user's most recent prompt.`,
-  `The user did NOT see this — they did NOT type these into the conversation.`,
-  ``,
-  `Use ONLY the information below for facts about this codebase, infrastructure,`,
-  `prior decisions, or session history. If the user asks about something not`,
-  `covered here, answer with "I don't have specific information about that in`,
-  `my retrieved memory" rather than inferring or extrapolating from partial`,
-  `matches. Do NOT invent service names, file paths, function names, IPs,`,
-  `or other specifics that aren't directly present in the items below.`,
-  ``,
-  `When you DO use a retrieved item, cite it briefly (e.g., "per session memory").`,
+  `Retrieved automatically from memory for this prompt; the user did not type or see it.`,
+  `Items can be stale or partial: treat them as leads, and check the code, files or live data before stating a codebase fact from one.`,
+  `Do not state specifics (paths, names, IPs) that neither these items nor your own reads show.`,
+  `When you use an item, cite it briefly (e.g. "per session memory, 2026-11-02").`,
 ];
 
 function formatScore(score: number): string {
@@ -280,13 +274,14 @@ function renderEnvelope(opts: FormatEnvelopeOptions): FormatEnvelopeResult {
   const recall = hits.filter(h => h.metadata.inbox !== true && h.channel !== 'capability');
 
   // Open + close tag — flags only appear when present (D14). k= counts what rendered, so the tag is built last;
-  // the reserve assumes every hit renders (the widest k).
+  // the reserve assumes every hit renders (the widest k). The budget is not in the tag: the model read it as a
+  // token number of its own, and it carries nothing it can act on (budget_tokens stays in the JSON response).
   const flagAttrs = degradation_flags.length > 0
     ? ` ${degradation_flags.map(f => `flag="${f}"`).join(' ')}`
     : '';
   const headerSection = HEADER_LINES.join('\n');
   const wrap = (k: number, body: string) =>
-    `<memory-context retrieved-by="captain-memo" project="${project_id}" k="${k}" budget-tokens="${budget_tokens}"${flagAttrs}>\n`
+    `<memory-context retrieved-by="captain-memo" project="${project_id}" k="${k}"${flagAttrs}>\n`
     + `${headerSection}\n\n${body}${body.endsWith('\n') ? '' : '\n'}</memory-context>\n`;
   const bodyBudget = Math.max(0, budget_tokens - countTokens(wrap(hits.length, '')));
 
@@ -324,6 +319,12 @@ function renderEnvelope(opts: FormatEnvelopeOptions): FormatEnvelopeResult {
   // Only what rendered is counted (k=, hit_count), audited or bumped: a hit the model never saw was not recalled.
   // ponytail: inbox hits (none on this edition) count as rendered, as before; only recall is fitted.
   const rendered = hits.filter(h => h.metadata.inbox === true || kept.includes(h));
+  // Nothing to show and nothing degraded (a short prompt, a search with no hits): inject nothing. A header over an
+  // empty body cost ~170 tokens a turn, stayed in history, and told the model it had no facts. Keyed on the body, not
+  // on rendered. A flag (embedder down, ...) still goes out, so a degraded recall stays visible.
+  if (body.trim() === '' && degradation_flags.length === 0) {
+    return { envelope: '', hit_count: 0, used_tokens: 0, rendered_ids: [] };
+  }
   const envelope = wrap(rendered.length, body);
   const used_tokens = Math.min(budget_tokens, countTokens(envelope));
 

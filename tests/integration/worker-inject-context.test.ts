@@ -56,7 +56,7 @@ test('POST /inject/context returns envelope under budget', async () => {
   expect(elapsed).toBeLessThan(500);
 });
 
-test('POST /inject/context — short prompts return empty envelope', async () => {
+test('POST /inject/context — a short prompt injects nothing', async () => {
   const res = await fetch(`http://localhost:${port}/inject/context`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -65,7 +65,7 @@ test('POST /inject/context — short prompts return empty envelope', async () =>
   expect(res.status).toBe(200);
   const body = await res.json() as any;
   expect(body.hit_count).toBe(0);
-  expect(body.envelope).toMatch(/<memory-context.*k="0"/);
+  expect(body.envelope).toBe('');
 });
 
 test('POST /inject/context — invalid body → 400', async () => {

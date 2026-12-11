@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync
 import { tmpdir } from 'os';
 import { spawn } from 'bun';
 import { startWorker, type WorkerHandle } from '../../src/worker/index.ts';
-import { homeworkWaitMs } from '../../src/hooks/user-prompt-submit.ts';
+import { homeworkWaitMs, clockLine } from '../../src/hooks/user-prompt-submit.ts';
 import { parseUpdateStamp } from '../../src/worker/self-updater.ts';
 import { BOOT_SLACK_MS } from '../support/worker-boot.ts';
 import { makeDirtyCloneBehindOrigin } from '../support/dirty-clone-behind-origin.ts';
@@ -343,8 +343,8 @@ test('UserPromptSubmit — envelope conforms to spec §3 template', async () => 
     expect(stdout).toMatch(/<memory-context retrieved-by="captain-memo"/);
     expect(stdout).toMatch(/project="contract-test"/);
     expect(stdout).toMatch(/k="\d+"/);
-    expect(stdout).toMatch(/budget-tokens="2000"/);
-    expect(stdout).toMatch(/The user did NOT see this/);
+    expect(stdout).not.toMatch(/budget-tokens=/);
+    expect(stdout).toMatch(/the user did not type or see it/);
     expect(stdout).toMatch(/<\/memory-context>/);
     expect(stdout).toMatch(/## Local memory \(\d+ results\)/);
     expect(stdout).toMatch(/\[full: get_full\("memory:/);
@@ -405,4 +405,11 @@ test.skipIf(process.platform === 'win32' || existsSync('/etc/captain-memo/worker
   } finally {
     for (const d of [bin, home, emptyConfig]) rmSync(d, { recursive: true, force: true });
   }
+});
+
+test('clockLine: the local date, time and UTC offset, zero-padded', () => {
+  const d = new Date(2026, 0, 5, 9, 7);
+  const off = -d.getTimezoneOffset();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  expect(clockLine(d)).toBe(`now 2026-01-05 09:07 ${off >= 0 ? '+' : '-'}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`);
 });
