@@ -15549,8 +15549,15 @@ function detectRepoRootSync(cwd) {
 var repoRootCache = new Map;
 var dirtyCache = new Map;
 
+// src/shared/install-state.ts
+import { existsSync as existsSync3 } from "fs";
+var SETUP_HINT = "Captain Memo's worker is not installed on this machine, so memory is off. Type /captain-memo:setup to install it, or see https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path";
+function workerInstalled(envPaths = workerEnvPaths()) {
+  return envPaths.some((p) => existsSync3(p));
+}
+
 // src/shared/project-key.ts
-import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync2, statSync } from "fs";
+import { existsSync as existsSync4, readdirSync, readFileSync as readFileSync2, statSync } from "fs";
 import { homedir as homedir2 } from "os";
 import { basename, dirname, isAbsolute, join as join2, resolve } from "path";
 var FOLD = process.platform === "win32";
@@ -15588,7 +15595,7 @@ function findRepo(cwd, home = homedir2()) {
       return null;
     const dotGit = join2(dir, ".git");
     try {
-      if (existsSync3(dotGit)) {
+      if (existsSync4(dotGit)) {
         if (statSync(dotGit).isDirectory())
           return { mainRoot: dir, worktreeRoot: dir, commonDir: dotGit };
         const found = resolveDotGitFile(dir, dotGit);
@@ -16092,13 +16099,6 @@ async function callWorker(base, path, init = {}, opts = {}) {
     }
     throw e;
   }
-}
-
-// src/shared/install-state.ts
-import { existsSync as existsSync4 } from "fs";
-var SETUP_HINT = "Captain Memo's worker is not installed on this machine, so memory is off. Type /captain-memo:setup to install it, or see https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path";
-function workerInstalled(envPaths = workerEnvPaths()) {
-  return envPaths.some((p) => existsSync4(p));
 }
 
 // src/mcp-server.ts

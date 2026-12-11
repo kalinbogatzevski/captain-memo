@@ -127,8 +127,18 @@ var init_worker_env = __esm(() => {
   loadedKeys = new Set;
 });
 
+// src/shared/install-state.ts
+import { existsSync as existsSync3 } from "fs";
+function workerInstalled(envPaths = workerEnvPaths()) {
+  return envPaths.some((p) => existsSync3(p));
+}
+var SETUP_HINT = "Captain Memo's worker is not installed on this machine, so memory is off. Type /captain-memo:setup to install it, or see https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path";
+var init_install_state = __esm(() => {
+  init_worker_env();
+});
+
 // src/shared/project-key.ts
-import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync2, statSync } from "fs";
+import { existsSync as existsSync4, readdirSync, readFileSync as readFileSync2, statSync } from "fs";
 import { homedir as homedir2 } from "os";
 import { basename, dirname, isAbsolute, join as join2, resolve } from "path";
 function folderProjectKey(cwd) {
@@ -163,7 +173,7 @@ function findRepo(cwd, home = homedir2()) {
       return null;
     const dotGit = join2(dir, ".git");
     try {
-      if (existsSync3(dotGit)) {
+      if (existsSync4(dotGit)) {
         if (statSync(dotGit).isDirectory())
           return { mainRoot: dir, worktreeRoot: dir, commonDir: dotGit };
         const found = resolveDotGitFile(dir, dotGit);
@@ -545,7 +555,7 @@ var init_shared = __esm(() => {
 });
 
 // src/hooks/shared.ts
-import { appendFileSync, mkdirSync as mkdirSync3, statSync as statSync3, renameSync as renameSync2, existsSync as existsSync4 } from "fs";
+import { appendFileSync, mkdirSync as mkdirSync3, statSync as statSync3, renameSync as renameSync2, existsSync as existsSync5 } from "fs";
 import { homedir as homedir3 } from "os";
 import { join as join4, resolve as resolve2, isAbsolute as isAbsolute2 } from "path";
 import { fileURLToPath } from "url";
@@ -570,7 +580,7 @@ function isMainModule(meta) {
 }
 function rotateIfNeeded() {
   try {
-    if (!existsSync4(HOOK_LOG_FILE))
+    if (!existsSync5(HOOK_LOG_FILE))
       return;
     const sz = statSync3(HOOK_LOG_FILE).size;
     if (sz < HOOK_LOG_ROTATE_BYTES)
@@ -639,6 +649,8 @@ function workerFailureMessage(path, res) {
   return `worker ${path} failed: ${detail}`;
 }
 function logWorkerFailure(event, path, res) {
+  if (!res.ok && res.status === 0 && !res.timedOut && !workerInstalled())
+    return;
   const msg = workerFailureMessage(path, res);
   if (msg)
     logHookError(event, new Error(msg));
@@ -682,6 +694,7 @@ var init_shared2 = __esm(() => {
   init_paths();
   init_branch();
   init_worker_env();
+  init_install_state();
   init_project_key();
   init_worker_auth();
   init_shared();
@@ -919,7 +932,7 @@ var init_worker_health_probe = __esm(() => {
 });
 
 // src/services/service-manager/systemd.ts
-import { existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync7, rmSync, writeFileSync as writeFileSync4 } from "fs";
+import { existsSync as existsSync6, mkdirSync as mkdirSync5, readFileSync as readFileSync7, rmSync, writeFileSync as writeFileSync4 } from "fs";
 import { homedir as homedir4 } from "os";
 import { join as join8, resolve as resolve3 } from "path";
 import { spawnSync as spawnSync2 } from "child_process";
@@ -947,11 +960,11 @@ function systemctl(args) {
 class SystemdServiceManager {
   async install(spec) {
     const tpl = templateFor(spec.name);
-    if (!existsSync5(tpl))
+    if (!existsSync6(tpl))
       throw new Error(`missing systemd unit template: ${tpl}`);
     const bun = spec.exec[0] ?? "bun";
     const unit = readFileSync7(tpl, "utf-8").replaceAll("__INSTALL_DIR__", spec.workingDir).replaceAll("__ENV_FILE__", spec.envFile ?? "").replaceAll("__BUN__", bun);
-    if (!existsSync5(USER_SYSTEMD_DIR))
+    if (!existsSync6(USER_SYSTEMD_DIR))
       mkdirSync5(USER_SYSTEMD_DIR, { recursive: true });
     writeFileSync4(join8(USER_SYSTEMD_DIR, unitName(spec.name)), unit, { mode: 420 });
     systemctl(["daemon-reload"]);
@@ -963,7 +976,7 @@ class SystemdServiceManager {
     systemctl(["stop", unitName(name)]);
     systemctl(["disable", unitName(name)]);
     const unitPath = join8(USER_SYSTEMD_DIR, unitName(name));
-    if (existsSync5(unitPath))
+    if (existsSync6(unitPath))
       rmSync(unitPath, { force: true });
     systemctl(["daemon-reload"]);
   }
@@ -1030,7 +1043,7 @@ var init_systemd = __esm(() => {
 });
 
 // src/services/service-manager/launchd.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync6, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync6, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync5 } from "fs";
 import { homedir as homedir5, userInfo } from "os";
 import { join as join9, resolve as resolve4 } from "path";
 import { spawnSync as spawnSync3 } from "child_process";
@@ -1095,13 +1108,13 @@ async function settled(check, ms = 20000) {
 class LaunchdServiceManager {
   async install(spec) {
     const tpl = templateFor2(spec.name);
-    if (!existsSync6(tpl))
+    if (!existsSync7(tpl))
       throw new Error(`missing launchd plist template: ${tpl}`);
     const plist = renderPlist(spec, readFileSync8(tpl, "utf-8"));
-    if (!existsSync6(LAUNCH_AGENTS_DIR))
+    if (!existsSync7(LAUNCH_AGENTS_DIR))
       mkdirSync6(LAUNCH_AGENTS_DIR, { recursive: true });
     const logDir = spec.logDir || DEFAULT_LOG_DIR;
-    if (!existsSync6(logDir))
+    if (!existsSync7(logDir))
       mkdirSync6(logDir, { recursive: true });
     const path = plistPath(spec.name);
     writeFileSync5(path, plist, { mode: 420 });
@@ -1121,13 +1134,13 @@ class LaunchdServiceManager {
   async remove(name) {
     launchctl(["bootout", domainTarget(name)]);
     const path = plistPath(name);
-    if (existsSync6(path))
+    if (existsSync7(path))
       rmSync2(path, { force: true });
   }
   async start(name) {
     if (!await this.isLoaded(name)) {
       const path = plistPath(name);
-      if (!existsSync6(path))
+      if (!existsSync7(path))
         throw new Error(`launchd plist not found: ${path} (run install first)`);
       must(launchctl(["bootstrap", domainTarget(), path]), `bootstrap ${path}`);
     }
@@ -1164,7 +1177,7 @@ class LaunchdServiceManager {
   async status(name) {
     const r = launchctl(["print", domainTarget(name)]);
     if (r.status !== 0) {
-      return existsSync6(plistPath(name)) ? "stopped" : "not-installed";
+      return existsSync7(plistPath(name)) ? "stopped" : "not-installed";
     }
     if (/\bstate\s*=\s*running\b/.test(r.stdout))
       return "running";
@@ -2303,6 +2316,7 @@ function homeworkStartLines(items, now = Date.now()) {
 
 // src/hooks/user-prompt-submit.ts
 init_worker_transition();
+init_install_state();
 var HOST_EXIT_MARGIN_MS = 750;
 function homeworkWaitMs(hostTimeoutMs, elapsedMs) {
   if (hostTimeoutMs === undefined)
@@ -2382,7 +2396,7 @@ async function main(options = {}) {
   const vacuum = result.ok || transition ? null : readVacuumLock();
   if (vacuum)
     logHookError("UserPromptSubmit", new Error(`${VACUUM_PAUSED_LINE} (pid ${vacuum.pid}) \u2014 skipping the reclaim`));
-  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== "1" && !transition && !vacuum) {
+  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== "1" && !transition && !vacuum && workerInstalled()) {
     try {
       await Promise.resolve().then(() => init_worker_heal_lock());
       if (acquireHealLock()) {
@@ -2470,7 +2484,7 @@ var LOCAL_ARTICLES = [
 `);
 
 // src/shared/claude-account-pick.ts
-import { existsSync as existsSync7, readdirSync as readdirSync3, readFileSync as readFileSync11 } from "fs";
+import { existsSync as existsSync8, readdirSync as readdirSync3, readFileSync as readFileSync11 } from "fs";
 import { homedir as homedir6 } from "os";
 import { join as join14, resolve as resolve6 } from "path";
 
@@ -2494,7 +2508,7 @@ function hostClaudeAccountEnv(home = homedir6()) {
       } catch {
         return null;
       }
-    }, exists: (p) => existsSync7(p) },
+    }, exists: (p) => existsSync8(p) },
     entries
   };
 }
@@ -2572,7 +2586,7 @@ init_version();
 init_self_update();
 
 // src/shared/windows-shim.ts
-import { existsSync as existsSync8, readFileSync as readFileSync12 } from "fs";
+import { existsSync as existsSync9, readFileSync as readFileSync12 } from "fs";
 import { homedir as homedir7 } from "os";
 import { join as join15 } from "path";
 
@@ -2586,7 +2600,7 @@ function windowsCliShimPath(env = process.env, home = homedir7()) {
   return join15(env.LOCALAPPDATA ?? join15(home, "AppData", "Local"), "captain-memo", "bin", "captain-memo.cmd");
 }
 var WINDOWS_SHIM_FIX = "bun src\\cli\\index.ts install --yes   (run it from the captain-memo checkout; `captain-memo doctor` cannot start while the shim is stale, use `bun src\\cli\\index.ts doctor` there)";
-function windowsShimState(body, exists = existsSync8) {
+function windowsShimState(body, exists = existsSync9) {
   const entry = /^\s*bun\s+"([^"]+)"/im.exec(body)?.[1];
   if (!entry)
     return { state: "unknown" };
@@ -2597,7 +2611,7 @@ function windowsShimState(body, exists = existsSync8) {
 function windowsShimStaleText(path, reason) {
   return `The captain-memo command on your PATH (${path}) is stale: ${reason}, so \`captain-memo <anything>\` fails with "Module not found". Fix: ${WINDOWS_SHIM_FIX}`;
 }
-function staleWindowsShimNotice(path = isWindows ? windowsCliShimPath() : null, exists = existsSync8) {
+function staleWindowsShimNotice(path = isWindows ? windowsCliShimPath() : null, exists = existsSync9) {
   if (!path)
     return null;
   let body;
@@ -2670,16 +2684,7 @@ init_worker_control();
 init_worker_health_probe();
 init_worker_heal_lock();
 init_vacuum_lock();
-
-// src/shared/install-state.ts
-init_worker_env();
-import { existsSync as existsSync9 } from "fs";
-var SETUP_HINT = "Captain Memo's worker is not installed on this machine, so memory is off. Type /captain-memo:setup to install it, or see https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path";
-function workerInstalled(envPaths = workerEnvPaths()) {
-  return envPaths.some((p) => existsSync9(p));
-}
-
-// src/hooks/session-start.ts
+init_install_state();
 function fmtNum(n) {
   return n.toLocaleString("en-US");
 }
@@ -2738,7 +2743,8 @@ function formatBanner(stats, homework = []) {
   } else if (idx.status === "error") {
     lines.push(`  Indexing   error \u2014 ${idx.errors} files failed`);
   }
-  const summarizerDown = stats.summarizer?.enabled === false;
+  const summarizerOff = stats.summarizer?.enabled === false && stats.summarizer.provider === "none";
+  const summarizerDown = stats.summarizer?.enabled === false && !summarizerOff;
   if (summarizerDown) {
     const why = (stats.summarizer?.last_error ?? stats.summarizer?.demoted?.at(-1)?.reason ?? "no usable provider").replace(/\s+/g, " ").slice(0, 110);
     lines.push(`  Summarizer DOWN \u2014 no observations are being captured`);
@@ -2747,7 +2753,7 @@ function formatBanner(stats, homework = []) {
   }
   const o = stats.observations;
   if (o.queue_pending > 0 || o.queue_processing > 0) {
-    const drain = summarizerDown ? "stalled \u2014 summarizer down" : "drains every 5s";
+    const drain = summarizerDown ? "stalled \u2014 summarizer down" : summarizerOff ? "not summarized \u2014 summarizer off" : "drains every 5s";
     lines.push(`  Obs queue  pending=${o.queue_pending} processing=${o.queue_processing} (${drain})`);
   }
   lines.push("");
