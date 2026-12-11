@@ -5,6 +5,7 @@ import { readVacuumLock, VACUUM_PAUSED_LINE } from '../shared/vacuum-lock.ts';
 import { parseHomeworkPrompt, homeworkFiledLine, type HomeworkItem } from '../worker/homework.ts';
 import { readTransition } from '../shared/worker-transition.ts';
 import { workerInstalled } from '../shared/install-state.ts';
+import { localStamp } from '../shared/format.ts';
 
 interface UserPromptSubmitPayload {
   prompt?: string;
@@ -53,6 +54,14 @@ export function parseOverridePrompt(prompt: string, cwd: string | undefined): st
   return files.length ? files : null;
 }
 
+/** "now 2026-12-11 20:51 +02:00": this host's local clock, put in front of the model on every prompt (SessionStart fires
+ *  once, and a Remote Control session lives for days), so it can pace itself and read due times without a shell call.
+ *  Plain Date getters, not Intl. MEASURED 2026-12-11 on the federation line (bun 1.4.2, Linux, cold process,
+ *  Europe/Sofia): the first local-time read loads the tz data, 22-24 ms (Intl: 32-61 ms); later reads 0.05 ms. main() runs it
+ *  while the worker answers /inject/context, so the whole hook, 20 alternating runs against a stub worker: answering in 50 ms
+ *  p50 222.7 -> 225.5 ms, answering at once 165.2 -> 190.5 ms (a real recall embeds and searches first). No file is read. */
+export const clockLine = (d: Date = new Date()): string => `now ${localStamp(d)}`;
+
 export async function main(options: UserPromptSubmitOptions = {}): Promise<void> {
   let payload: UserPromptSubmitPayload = {};
   try {
@@ -98,7 +107,8 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
     return;
   }
 
-  const result = await workerFetch<EnvelopePayload>('/inject/context', {
+  // The clock is computed while the worker answers: its first local-time read loads the tz data (see clockLine).
+  const pending = workerFetch<EnvelopePayload>('/inject/context', {
     method: 'POST',
     body: {
       prompt,
@@ -109,6 +119,8 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
     },
     timeoutMs,
   });
+  const clock = clockLine();
+  const result = await pending;
 
   // A non-OK result means the memory envelope was dropped — log it (the prompt
   // still passes through bare below, so this stays fail-open). logWorkerFailure
@@ -171,18 +183,19 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
     }
   }
 
-  if (result.ok && result.body && result.body.envelope) {
-    if (options.structuredContextJson) {
-      writeStdout(JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: options.contextEventName ?? 'UserPromptSubmit',
-          additionalContext: result.body.envelope,
-        },
-      }));
-    } else {
-      writeStdout(result.body.envelope);
-      writeStdout('\n\n');
-    }
+  // One context, written once (structured mode must emit exactly one JSON object): the clock, then the envelope if any.
+  const envelope = result.ok && result.body && result.body.envelope ? result.body.envelope : '';
+  const context = envelope ? `${clock}\n${envelope}` : clock;
+  if (options.structuredContextJson) {
+    writeStdout(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: options.contextEventName ?? 'UserPromptSubmit',
+        additionalContext: context,
+      },
+    }));
+  } else {
+    writeStdout(context);
+    writeStdout('\n\n');
   }
   if (options.emitOriginalPrompt !== false) writeStdout(prompt);
 

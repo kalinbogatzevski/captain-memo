@@ -148,12 +148,9 @@ test('dispatcher → native Codex aliases use Codex semantics and provenance', a
     session_id: 'codex-session', turn_id: 'turn-1', cwd: '/tmp', prompt: 'original prompt',
   }));
   const promptOutput = JSON.parse(prompt.stdout);
-  expect(promptOutput).toMatchObject({
-    hookSpecificOutput: {
-      hookEventName: 'UserPromptSubmit',
-      additionalContext: '<memory-context></memory-context>',
-    },
-  });
+  expect(promptOutput.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
+  // the local clock line, then the envelope, in the one additionalContext
+  expect(promptOutput.hookSpecificOutput.additionalContext).toMatch(/^now \d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\n<memory-context><\/memory-context>$/);
   expect(prompt.stdout).not.toContain('original prompt');
 
   const post = await runDispatcher('CodexPostToolUse', JSON.stringify({
@@ -189,7 +186,7 @@ test('dispatcher → Gemini and Kimi native aliases normalize their vendor paylo
   const kimiPrompt = await runDispatcher('KimiUserPromptSubmit', JSON.stringify({
     session_id: 'kimi-session', cwd: '/tmp', prompt: 'remember this too',
   }));
-  expect(kimiPrompt.stdout).toBe('<memory-context></memory-context>\n\n');
+  expect(kimiPrompt.stdout).toMatch(/^now \d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\n<memory-context><\/memory-context>\n\n$/);
   expect(kimiPrompt.stdout).not.toContain('remember this too');
 
   await runDispatcher('KimiPostToolUse', JSON.stringify({
