@@ -2,7 +2,7 @@ import { test, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { loadExistingConfig, gatherConfig, preservedHandEdits } from '../../src/cli/commands/install.ts';
+import { loadExistingConfig, gatherConfig, preservedHandEdits, workerEnvLines } from '../../src/cli/commands/install.ts';
 
 let dir: string;
 let envPath: string;
@@ -149,4 +149,14 @@ test('preservedHandEdits keeps hand-added keys (federation/Tide/QM) and drops ma
 
 test('preservedHandEdits returns [] for a missing file', () => {
   expect(preservedHandEdits(join(dir, 'nope.env'))).toEqual([]);
+});
+
+// #1752: skip is now written as an explicit CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none (the worker reads it as "no
+// summarizer"); an absent line still means the default, so it could not carry skip. Both read back as skip.
+test("summarizer=skip is written as CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none, and a 'none' line reads back as skip", () => {
+  const cfg = gatherConfig({}, { nonInteractive: true, yes: true, summarizer: 'skip', embedder: 'skip' } as any);
+  expect(workerEnvLines(cfg, '/home/u/.captain-memo')).toContain('CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none');
+  write([...HOSTED.filter((l) => !l.startsWith('CAPTAIN_MEMO_SUMMARIZER_PROVIDER=')), 'CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none']);
+  expect(loadExistingConfig(envPath).summarizer).toBe('skip');
+  expect(reinstall().summarizer).toBe('skip');
 });

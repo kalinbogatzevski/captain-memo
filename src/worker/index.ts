@@ -9,7 +9,7 @@ import { embedderMaxTokens } from '../shared/embedder-limits.ts';
 import { loadWorkerEnv } from '../shared/worker-env.ts';
 import { markTransition, clearTransition } from '../shared/worker-transition.ts';
 import { ensureExtensionCapableSqlite } from '../shared/sqlite-extensions.ts';
-import { resolveSummarizerProviders, resolveSummarizerProvider } from '../shared/summarizer-provider.ts';
+import { resolveSummarizerProviders } from '../shared/summarizer-provider.ts';
 import { loadGatewayConfig, verifyBearer, guardGatewaySession } from '../shared/gateway-tokens.ts';
 import { dispatchTool, TOOLS } from '../mcp-server.ts';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -3099,7 +3099,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
             // with. Re-resolving the env var would name the customer's first preference, which
             // after a failover is exactly the provider that is no longer running.
             provider: activeProvider
-              ?? resolveSummarizerProvider(process.env[ENV_SUMMARIZER_PROVIDER]).provider,
+              ?? resolveSummarizerProviders(process.env[ENV_SUMMARIZER_PROVIDER]).providers[0] ?? 'none',
             // Which preferred providers lost, and why — an empty list is the normal case.
             skipped: summarizerSkips,
             // Providers RETIRED mid-lifetime (auth died at hour 30), newest last. Distinct from
@@ -4528,10 +4528,12 @@ export async function buildWorkerOptionsFromEnv(): Promise<WorkerOptions> {
   //   - 'agy':            shells out to `agy -p`; Google account, no key.
   // An unrecognized value (e.g. a customer who tried to set "codex,agy") FAILS LOUD with the
   // valid list rather than silently working — see shared/summarizer-provider.ts.
-  const { providers: summarizerProviders, warning: providerWarning } =
+  const { providers: summarizerProviders, warning: providerWarning, off: summarizerOff } =
     resolveSummarizerProviders(process.env[ENV_SUMMARIZER_PROVIDER]);
   if (providerWarning) console.error(`[worker] ${ENV_SUMMARIZER_PROVIDER}: ${providerWarning}`);
-  const provider = summarizerProviders[0]!;   // head of the chain — what the pinned model binds to
+  // Head of the chain — what the pinned model binds to. With 'none' the chain is empty and nothing runs; the default
+  // only fills the model fields below.
+  const provider = summarizerProviders[0] ?? DEFAULT_SUMMARIZER_PROVIDER;
 
   // Model defaults are provider-shaped: DEFAULT_SUMMARIZER_MODEL is a Claude slug,
   // and handing a Claude slug to `codex exec` is an instant 400. Resolve the
@@ -4621,7 +4623,10 @@ export async function buildWorkerOptionsFromEnv(): Promise<WorkerOptions> {
   const providerSkips = boot.skips;
   if (boot.built) console.error(`[worker] summarizer provider = ${boot.built.provider} — ${boot.built.note}`);
 
-  if (!summarizerTransport) {
+  if (!summarizerTransport && summarizerOff) {
+    // The installer's "skip" (#1752): off on purpose. One line, and no claude-oauth default behind the user's back.
+    console.error(`[worker] summarizer off (${ENV_SUMMARIZER_PROVIDER}=none): observations queue but are not summarized; nothing is sent to a summarizer provider.`);
+  } else if (!summarizerTransport) {
     console.error(
       `[worker] observation summarizer disabled — no provider in "${summarizerProviders.join(', ')}" could start.\n` +
       (providerSkips.length

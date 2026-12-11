@@ -9,7 +9,7 @@
 import { DEFAULT_SUMMARIZER_PROVIDER, type SummarizerProvider } from './paths.ts';
 
 /** Human-readable list of the accepted values (for error messages). Order = recommendation-ish. */
-export const VALID_SUMMARIZER_PROVIDERS = 'claude-oauth | codex | agy | anthropic | claude-code | openai-compatible';
+export const VALID_SUMMARIZER_PROVIDERS = 'claude-oauth | codex | agy | anthropic | claude-code | openai-compatible (or none)';
 
 export interface ResolvedProvider {
   provider: SummarizerProvider;
@@ -33,10 +33,13 @@ function mapOne(raw: string): SummarizerProvider | null {
 }
 
 export interface ResolvedProviders {
-  /** Ordered preference list. Never empty. The worker probes these in order at boot and the
+  /** Ordered preference list, empty only when `off`. The worker probes these in order at boot and the
    *  FIRST one that can actually run becomes the summarizer for that worker's lifetime. */
   providers: SummarizerProvider[];
   warning?: string;
+  /** The value was `none`: summarization is off on purpose (the installer's "skip"). Nothing is probed, and the
+   *  claude-oauth default is NOT taken: that default sent a "skip" user's session events to Anthropic (#1752). */
+  off?: true;
 }
 
 /**
@@ -52,6 +55,7 @@ export interface ResolvedProviders {
  * the default and say so loudly.
  */
 export function resolveSummarizerProviders(raw: string | undefined): ResolvedProviders {
+  if ((raw ?? '').trim().toLowerCase() === 'none') return { providers: [], off: true };
   const tokens = (raw ?? '').split(',').map(s => s.trim()).filter(Boolean);
   if (tokens.length === 0) return { providers: [DEFAULT_SUMMARIZER_PROVIDER] };
 

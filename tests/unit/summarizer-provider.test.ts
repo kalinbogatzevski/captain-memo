@@ -67,3 +67,17 @@ test('an unrecognized value warns with the valid list', () => {
 test('the singular view still returns the HEAD of the chain', () => {
   expect(resolveSummarizerProvider('codex,agy').provider).toBe('codex');
 });
+
+// #1752: the installer's "skip" must mean NO summarizer. Before, skip wrote no provider line and the worker took the
+// claude-oauth default, sending session events to Anthropic on any machine with a Claude login. 'none' is now explicit.
+test("'none' means no summarizer: an empty chain marked off, never the claude-oauth default", () => {
+  for (const raw of ['none', ' NONE ']) {
+    const r = resolveSummarizerProviders(raw);
+    expect(r.providers).toEqual([]);
+    expect(r.off).toBe(true);
+    expect(r.warning).toBeUndefined();
+  }
+  // unset / empty keep today's default, so existing installs are unchanged
+  expect(resolveSummarizerProviders('')).toEqual({ providers: ['claude-oauth'] });
+  expect(resolveSummarizerProviders(undefined)).toEqual({ providers: ['claude-oauth'] });
+});
