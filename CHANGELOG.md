@@ -7,6 +7,11 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.66.4] — 2026-12-11
+
+### Changed
+- The setup plugin's README says where data goes: what the install skill fetches, what Captain Memo reads and keeps on the machine, and which services receive text depending on the setup choices. The directory's data-handling questions point reviewers to it.
+
 ## [0.66.3] — 2026-12-11
 
 ### Fixed
