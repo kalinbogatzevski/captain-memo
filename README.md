@@ -106,6 +106,8 @@ The install wizard runs **pre-flight checks** before touching anything — it te
 
 ## Install — pick a path
 
+Installed the plugin from Claude Code's plugin directory? It has no worker yet: type `/captain-memo:setup` in Claude Code. It asks for an embedder and a summarizer, clones the newest release into `~/captain-memo` and runs the installer below with those answers. What Captain Memo stores, reads and sends is in [PRIVACY.md](PRIVACY.md).
+
 All paths lead to the same plugin loaded into Claude Code. The wizard asks which embedder + summarizer to use, then sets everything up.
 
 ```bash
