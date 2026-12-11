@@ -612,3 +612,11 @@ test('ivfHealthCheck is silent on a healthy index, an older worker that does not
   expect(ivfHealthCheck(undefined)).toBeNull();
   expect(ivfHealthCheck(null)).toBeNull();
 });
+
+// #1752: CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none (the installer's "skip") is a choice: INFO, never a FAIL with login advice.
+test('summarizer off on purpose (provider none) → INFO, not FAIL', () => {
+  const c = summarizerVerdict({ provider: 'none', enabled: false, cooling_down: false });
+  expect(c.status).toBe('INFO');
+  expect(c.detail).toContain('CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none');
+  expect(c.detail).not.toContain('claude login');
+});

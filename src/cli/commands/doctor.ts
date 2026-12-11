@@ -624,6 +624,15 @@ export function summarizerVerdict(sm: {
     .map(d => `${d.provider} (${d.reason} — ${new Date(d.at_epoch * 1000).toLocaleString()})`)
     .join('; ');
 
+  if (sm.enabled === false && sm.provider === 'none') {
+    return {
+      name: 'summarizer',
+      status: 'INFO',
+      detail: 'off by choice (CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none): session events stay queued on this machine, no ' +
+        'observations are made and nothing is sent to a summarizer provider',
+      remedy: 'to turn it on, set CAPTAIN_MEMO_SUMMARIZER_PROVIDER in worker.env to a provider, then `captain-memo restart`',
+    };
+  }
   if (sm.enabled === false && demoted.length > 0) {
     return {
       name: 'summarizer',
@@ -733,7 +742,9 @@ async function checkCapture(): Promise<void> {
     detail: sources.length > 0
       ? `capturing obs from ${captureSourcesDetail(sources, b.capture?.dirs)}`
       : summarizerOff
-        ? 'gated OFF — the summarizer is not running (fix the summarizer check above first)'
+        ? sm?.provider === 'none'
+          ? 'off — the summarizer is off by choice (CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none)'
+          : 'gated OFF — the summarizer is not running (fix the summarizer check above first)'
         : 'on — no non-Claude tool sessions detected on this host',
   });
 }

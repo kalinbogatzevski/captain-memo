@@ -241,6 +241,21 @@ test('SessionStart — a dead summarizer is flagged, and the queue line stops cl
   } finally { statsExtra = {}; }
 });
 
+// #1752: the installer's "skip" now writes CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none. That is a choice, not an outage:
+// no "DOWN" alarm and no login advice at every session start.
+test('SessionStart — a summarizer turned off on purpose (provider none) is not reported as down', async () => {
+  statsExtra = {
+    observations: { total: 0, queue_pending: 4, queue_processing: 0 },
+    summarizer: { provider: 'none', enabled: false, demoted: [], last_error: null },
+  };
+  try {
+    const banner = JSON.parse((await runHook()).stdout).systemMessage as string;
+    expect(banner).not.toContain('Summarizer DOWN');
+    expect(banner).not.toContain('claude login');
+    expect(banner).toContain('pending=4 processing=0 (not summarized — summarizer off)');
+  } finally { statsExtra = {}; }
+});
+
 test('SessionStart — a working summarizer keeps the banner exactly as before', async () => {
   statsExtra = {
     observations: { total: 5, queue_pending: 3, queue_processing: 1 },

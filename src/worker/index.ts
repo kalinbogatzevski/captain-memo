@@ -4116,6 +4116,10 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
 
       if (req.method === 'POST' && url.pathname === '/observation/flush') {
         if (!obsQueue || !obsStore || !summarize) {
+          // Off by choice (provider 'none', the installer's "skip", #1752): answer, so every Stop does not log a 503.
+          if (obsQueue && resolveSummarizerProviders(process.env[ENV_SUMMARIZER_PROVIDER]).off) {
+            return Response.json({ processed: 0, observations_created: 0, pending_remaining: obsQueue.pendingCount(), summarizer: 'off' });
+          }
           return Response.json({ error: 'observation_pipeline_disabled' }, { status: 503 });
         }
         const parsed = ObservationFlushSchema.safeParse(await req.json());

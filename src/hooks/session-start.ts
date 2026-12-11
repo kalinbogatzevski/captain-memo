@@ -29,7 +29,7 @@ interface StatsResponse {
   by_channel: Record<string, number>;
   observations: { total: number; queue_pending: number; queue_processing: number };
   // The worker's summarizer state. Optional: an older worker omits it and the banner then says nothing about it.
-  summarizer?: { enabled: boolean; demoted?: Array<{ provider: string; reason: string }>; last_error?: string | null };
+  summarizer?: { provider?: string; enabled: boolean; demoted?: Array<{ provider: string; reason: string }>; last_error?: string | null };
   indexing: {
     status: 'idle' | 'indexing' | 'ready' | 'error';
     total: number;
@@ -117,7 +117,9 @@ function formatBanner(stats: StatsResponse, homework: HomeworkItem[] = []): stri
   // restart brings it back. This banner is the one surface an operator sees unprompted every session; during a
   // 19.5 h outage (revoked OAuth token, reported 2026-10-13) it printed a healthy banner and "(drains every 5s)"
   // over a queue that could not drain. Guard on `=== false` so a worker that does not report it changes nothing.
-  const summarizerDown = stats.summarizer?.enabled === false;
+  // provider 'none' is the installer's "skip" (#1752): off by choice, so no alarm and no login advice.
+  const summarizerOff = stats.summarizer?.enabled === false && stats.summarizer.provider === 'none';
+  const summarizerDown = stats.summarizer?.enabled === false && !summarizerOff;
   if (summarizerDown) {
     const why = (stats.summarizer?.last_error ?? stats.summarizer?.demoted?.at(-1)?.reason ?? 'no usable provider').replace(/\s+/g, ' ').slice(0, 110);
     lines.push(`  Summarizer DOWN — no observations are being captured`);
@@ -126,7 +128,7 @@ function formatBanner(stats: StatsResponse, homework: HomeworkItem[] = []): stri
   }
   const o = stats.observations;
   if (o.queue_pending > 0 || o.queue_processing > 0) {
-    const drain = summarizerDown ? 'stalled — summarizer down' : 'drains every 5s';
+    const drain = summarizerDown ? 'stalled — summarizer down' : summarizerOff ? 'not summarized — summarizer off' : 'drains every 5s';
     lines.push(`  Obs queue  pending=${o.queue_pending} processing=${o.queue_processing} (${drain})`);
   }
 

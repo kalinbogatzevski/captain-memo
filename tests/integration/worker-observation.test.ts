@@ -324,3 +324,34 @@ test('search surfaces origin_agent in observation hit metadata', async () => {
   expect(body.results.length).toBeGreaterThan(0);
   expect(body.results[0]!.metadata.origin_agent).toBe('gemini');
 });
+
+// #1752: with the summarizer off on purpose the Stop hook's flush is answered, not refused with a 503 that every Stop
+// would write to hook.log. A summarizer that is down for a reason (no provider could start) still answers 503.
+test('POST /observation/flush — summarizer off on purpose (provider none) answers 200 with nothing processed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'captain-memo-obs-off-'));
+  const prev = process.env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER;
+  const mk = () => startWorker({
+    port: 0, projectId: 'obs-off', metaDbPath: ':memory:', embedderEndpoint: 'http://localhost:0/unused',
+    embedderModel: 'voyage-4-nano', vectorDbPath: join(dir, 'vec.db'), embeddingDimension: 8, skipEmbed: true,
+    observationQueueDbPath: join(dir, 'queue.db'), observationsDbPath: join(dir, 'obs.db'),
+    pendingEmbedDbPath: join(dir, 'pending.db'), observationTickMs: 0,
+  });
+  const flush = async (p: number) => await fetch(`http://localhost:${p}/observation/flush`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session_id: 's' }),
+  });
+  try {
+    process.env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER = 'none';
+    const off = await mk();
+    try {
+      const res = await flush(off.port);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ processed: 0, observations_created: 0, summarizer: 'off' });
+    } finally { await off.stop(); }
+    delete process.env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER;
+    const down = await mk();
+    try { expect((await flush(down.port)).status).toBe(503); } finally { await down.stop(); }
+  } finally {
+    if (prev === undefined) delete process.env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER; else process.env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER = prev;
+    rmWorkDir(dir);
+  }
+});
