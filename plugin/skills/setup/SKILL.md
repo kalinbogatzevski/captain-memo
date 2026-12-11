@@ -9,7 +9,7 @@ Without the worker, the plugin keeps no memory: the worker is a local service on
 
 ## Steps
 
-1. **Already installed?** Run `captain-memo --version` (also try `~/.local/bin/captain-memo --version`). If either prints a version, say Captain Memo is already installed, suggest `/captain-memo:doctor`, and stop.
+1. **Already installed?** Run `captain-memo --version` (also try `~/.local/bin/captain-memo --version`). If either prints a version, find the newest release (step 4). If the installed version is older, offer to update it; only after the user says yes, in the clone (`~/captain-memo`, checked as in step 5) run `git fetch --tags`, `git checkout <tag>` and `bun install`, then `./bin/captain-memo install --yes --user` (it reuses `worker.env` and restarts the worker), and go to step 6. Otherwise say Captain Memo is already installed, suggest `/captain-memo:doctor`, and stop.
 
    Also look for `~/.config/captain-memo/worker.env` or `worker.env.bak` (`%APPDATA%\captain-memo\` on Windows). If either exists, tell the user the installer will restore and reuse it (its summarizer, watch setting, API keys and hand-added settings); only the flags passed below override it. For a clean install they move that file away first.
 

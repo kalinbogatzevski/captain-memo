@@ -191,6 +191,32 @@ test('SessionStart — installed but stopped (worker.env present, nothing listen
   expect(msg).not.toContain('/captain-memo:setup');
 });
 
+// #1752: a plugin from Claude Code's directory updates itself, but the worker clone /captain-memo:setup made stays on its
+// release tag, so restarting it starts the same old worker again. No restart (fake systemctl, self-heal ON): a notice instead.
+test.skipIf(process.platform === 'win32')('SessionStart — plugin from another marketplace, older worker: no restart, a notice with the update step', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'cm-fake-systemctl-'));
+  const calls = join(bin, 'calls.log');
+  writeFileSync(join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> '${calls}'\nexit 0\n`);
+  chmodSync(join(bin, 'systemctl'), 0o755);
+  const home = mkdtempSync(join(tmpdir(), 'cm-dir-plugin-home-'));
+  mkdirSync(join(home, '.claude', 'plugins'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'captain-memo@claude-plugins-official': [{ scope: 'user', installPath: join(home, 'nowhere'), version: VERSION }] } }));
+  statsExtra = { version: '0.0.1' };
+  try {
+    const { stdout, exitCode } = await runHook({ HOME: home, CAPTAIN_MEMO_DISABLE_SELF_HEAL: '0', PATH: `${bin}:${process.env.PATH ?? ''}` });
+    expect(exitCode).toBe(0);
+    const msg = JSON.parse(stdout).systemMessage as string;
+    expect(msg).toContain(`worker v0.0.1 is older than plugin v${VERSION}`);
+    expect(msg).toContain('/captain-memo:setup');
+    expect(msg).not.toContain('self-upgraded');
+    expect(existsSync(calls)).toBe(false);   // a restart would start the same old clone: never tried
+  } finally {
+    statsExtra = {};
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 // Homework due times. The hook runs on the real clock, so these use a due time far in the past and one far in the future;
 // the zone is pinned so the printed times are exact. The ordering and label rules themselves are in homework.test.ts.
 const homeworkLines = async () => {

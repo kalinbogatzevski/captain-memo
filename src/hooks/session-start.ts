@@ -346,9 +346,14 @@ export async function main(): Promise<void> {
   // A live `captain-memo vacuum` owns the stores: the worker is down on purpose, starting it would only race the vacuum (#1628).
   const vacuum = running || inTransition ? null : readVacuumLock();
   const stale = !updatedThisSession && !transition && running && !!stats.body && stats.body.version !== undefined && compareSemver(VERSION, stats.body.version) > 0;
+  // A plugin from Claude Code's directory updates itself, but the worker clone /captain-memo:setup made stays on its release
+  // tag (#1752): restarting it starts the same old version again, up to 15 s every session. Say so instead of restarting.
+  const driftNotice = stale && (await import('../cli/plugin-cache-refresh.ts')).captainMemoFromOtherMarketplace() !== null
+    ? `⚓ Captain Memo — worker v${stats.body!.version} is older than plugin v${VERSION}. Type /captain-memo:setup to update the worker.`
+    : '';
   // No worker answered and nothing is installed here (#1752): there is no service to start, so no self-heal either.
   const notInstalled = !running && !inTransition && !workerInstalled();
-  if (!selfHealOff && !inTransition && !notInstalled && (!running || stale)) {
+  if (!selfHealOff && !inTransition && !notInstalled && (!running || (stale && !driftNotice))) {
     try {
       const { getServiceManager } = await import('../services/service-manager/index.ts');
       const sm = getServiceManager();
@@ -441,14 +446,15 @@ export async function main(): Promise<void> {
   // this just surfaces it. consumeUpgrade persists the new marker and returns null when
   // there's nothing to say. Best-effort — never throws, never touches config/worker.env.
   const upgrade = consumeUpgrade(DATA_DIR, VERSION);
-  const upgradeNotice = upgrade ? formatUpgradeBanner(upgrade.from, upgrade.to, await fetchNews(upgrade.from, upgrade.to)) : '';
+  // Not with a drift notice: this one says the worker restarts onto the new version, and there it does not.
+  const upgradeNotice = upgrade && !driftNotice ? formatUpgradeBanner(upgrade.from, upgrade.to, await fetchNews(upgrade.from, upgrade.to)) : '';
   // autoUpdateNotice (this session's active pull) takes precedence; consumeUpgrade covers the
   // marketplace-refresh path. Only one normally fires — the auto-update path advances the marker so
   // it doesn't double-announce — but combine defensively in case both have something to say.
   // On the session an update announces itself (this hook's own pull above, or the first session whose VERSION passed the marker,
   // whichever route moved it), also say so if the Windows `captain-memo` PATH shim is the stale pre-0.44.0 copy. Windows-only; one small file read.
   const shimNotice = (autoUpdateNotice || upgrade) ? (staleWindowsShimNotice() ?? '') : '';
-  const notices = [autoUpdateNotice, upgradeNotice, shimNotice].filter(Boolean).join('\n\n');
+  const notices = [autoUpdateNotice, upgradeNotice, driftNotice, shimNotice].filter(Boolean).join('\n\n');
   const withNotice = (banner: string): string => (notices ? `${notices}\n\n${banner}` : banner);
 
   // Open homework for the banner — best-effort and quick; a worker that answered /stats answers this too.
