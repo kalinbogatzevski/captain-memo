@@ -10,9 +10,9 @@
   "plugins": [
     {
       "name": "captain-memo",
-      "version": "0.66.0",
+      "version": "0.66.1",
       "source": "./plugin",
-      "description": "Local memory layer shared by Claude Code, Codex, Gemini CLI and other AI coding tools. Injects relevant memory into your prompts, watches your memory files, captures session observations and keeps them indefinitely. Replaces claude-mem."
+      "description": "Local memory layer shared by Claude Code, Codex, Gemini CLI and other AI coding tools. Injects relevant memory into your prompts, watches your memory files, captures session observations and keeps them indefinitely."
     }
   ]
 }

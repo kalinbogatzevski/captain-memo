@@ -7,6 +7,11 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.66.1] — 2026-12-11
+
+### Changed
+- The plugin and marketplace descriptions no longer name another project; they say what Captain Memo does. This is the text the plugin directory shows.
+
 ## [0.66.0] — 2026-12-11
 
 ### Changed
