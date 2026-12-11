@@ -7,6 +7,11 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.66.2] — 2026-12-11
+
+### Added
+- `listing/captain-memo-setup`: a setup-only plugin for Claude Code's plugin directory. It holds one skill, `/captain-memo-setup:install`, which walks the user through the README's install, asking before each step that installs software; no code, hooks or MCP server. The directory accepts hooks, local MCP servers and scripts only from verified organizations, so the full plugin keeps installing from GitHub.
+
 ## [0.66.1] — 2026-12-11
 
 ### Changed

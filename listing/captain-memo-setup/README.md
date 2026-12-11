@@ -1,0 +1,11 @@
+# Captain Memo setup
+
+Captain Memo is a local-first memory layer for AI coding agents. One searchable index of your memory files, skills and past sessions lives on your machine (SQLite with full-text and vector search), and every coding tool that speaks MCP shares it: Claude Code, Codex, Gemini CLI, Cursor, opencode and others. What one tool learns, the others recall.
+
+This plugin holds one skill and no code. Type `/captain-memo-setup:install` and Claude walks you through the install described in the project's README: it checks what your machine has, asks which embedder and summarizer to use, and installs the Captain Memo worker and its full Claude Code plugin from the project's GitHub releases. Each step that installs software waits for your yes.
+
+- Project and install guide: https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path
+- What is stored, read and sent where: https://github.com/kalinbogatzevski/captain-memo/blob/master/PRIVACY.md
+- License: Apache-2.0
+
+Once the full plugin is installed you can remove this one; nothing depends on it.

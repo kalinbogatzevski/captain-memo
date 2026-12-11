@@ -1,0 +1,11 @@
+{
+  "name": "captain-memo-setup",
+  "version": "0.66.2",
+  "description": "Installs Captain Memo, a local memory layer shared by Claude Code, Codex, Gemini CLI and other AI coding tools: hybrid search over your memory files and past sessions, kept on your machine. This plugin holds only the guided setup; the setup installs the full plugin.",
+  "author": {
+    "name": "Kalin Bogatzevski"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/kalinbogatzevski/captain-memo",
+  "icon": "./.claude-plugin/icon.png"
+}
