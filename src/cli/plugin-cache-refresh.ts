@@ -141,6 +141,20 @@ export function pluginRegistration(home: string = homedir()): 'yes' | 'no' | 'un
   return 'no';
 }
 
+/** The marketplace of a captain-memo registration that is NOT ours (`captain-memo@<X>`, X !== 'captain-memo'): a copy
+ *  installed from Claude Code's plugin directory (#1752). The installer then registers nothing, or the user would get
+ *  the hooks and MCP server twice. null when there is none, or the inventory cannot be read. */
+export function captainMemoFromOtherMarketplace(home: string = homedir()): string | null {
+  try {
+    const inv = JSON.parse(readFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), 'utf-8')) as { plugins?: Record<string, unknown> };
+    for (const key of Object.keys(inv.plugins ?? {})) {
+      const m = /^captain-memo@(.+)$/.exec(key);
+      if (m && m[1] !== 'captain-memo') return m[1]!;
+    }
+  } catch { /* unreadable: nothing to say */ }
+  return null;
+}
+
 /** Pure: is a refresh warranted?
  *
  *  ONLY on observed drift. A null cached version means there is no readable cache copy — a shape we have

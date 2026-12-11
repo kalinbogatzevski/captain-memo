@@ -34,7 +34,7 @@ import { grantPluginToolPermissions } from './install-hooks.ts';
 import { getEmbedderInstaller } from '../../services/embedder-installer/index.ts';
 import { connectCrossAi, printConnectReport, PROBE_CLEAR } from '../cross-ai.ts';
 import { discoverMemoryGlobs, toolFromPath } from '../../shared/ai-memory-sources.ts';
-import { clearPluginRemoved } from '../plugin-cache-refresh.ts';
+import { clearPluginRemoved, captainMemoFromOtherMarketplace } from '../plugin-cache-refresh.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 const WORKER_UNIT_NAME = 'captain-memo-worker.service';
@@ -996,6 +996,10 @@ export function pluginRegistrationSteps(repoRoot: string): string[][] {
 
 function registerPlugin(mode: InstallMode): void {
   clearPluginRemoved();   // the owner is installing the plugin on purpose: the worker's heal may look after it again
+  // Already installed from another marketplace (Claude Code's plugin directory, #1752): a second registration would run
+  // every hook twice. The worker's heal leaves it alone too (pluginRegistration matches the name in any marketplace).
+  const other = captainMemoFromOtherMarketplace();
+  if (other) { ok(`Claude Code already has the plugin from the ${other} marketplace: not registering a second copy`); return; }
   // Run `claude plugin marketplace add <repo> && claude plugin install captain-memo@captain-memo`
   // — that's how Claude Code actually picks up the plugin (manifest, hooks,
   // MCP server, slash commands). The earlier symlink-into-~/.claude/plugins/

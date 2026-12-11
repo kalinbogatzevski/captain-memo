@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
-  marketplacePointsAtCheckout, marketplaceState, hadPluginBefore, looksLikeCheckout, markPluginRemoved, pluginRemovedOnPurpose, clearPluginRemoved, findClaudeBinary, PLUGIN_REMOVED_MARKER, activeCachedVersion, needsCacheRefresh, refreshPluginCacheIfStale, healPluginRegistration, pluginRegistration,
+  marketplacePointsAtCheckout, marketplaceState, hadPluginBefore, looksLikeCheckout, markPluginRemoved, pluginRemovedOnPurpose, clearPluginRemoved, findClaudeBinary, PLUGIN_REMOVED_MARKER, activeCachedVersion, needsCacheRefresh, refreshPluginCacheIfStale, healPluginRegistration, pluginRegistration, captainMemoFromOtherMarketplace,
 } from '../../src/cli/plugin-cache-refresh.ts';
 
 const REPO = '/home/u/projects/captain-memo-checkout';
@@ -350,4 +350,23 @@ test('wiring: uninstall leaves the removal marker and install clears it (the hea
   const install = readFileSync(join(import.meta.dir, '..', '..', 'src', 'cli', 'commands', 'install.ts'), 'utf-8');
   expect(uninstall).toMatch(/markPluginRemoved\(\)/);
   expect(install).toMatch(/function registerPlugin[^{]*\{\s*clearPluginRemoved\(\)/);
+});
+
+// #1752: a user who installed the plugin from Claude Code's directory and then runs `captain-memo install` must not end
+// up with the hooks and MCP server twice (captain-memo@claude-plugins-official AND captain-memo@captain-memo).
+test('captainMemoFromOtherMarketplace names a directory install, ignores our own marketplace, and reads a missing file as null', () => {
+  const home = mkdtempSync(join(tmpdir(), 'cm-other-mkt-'));
+  const plugins = join(home, '.claude', 'plugins');
+  mkdirSync(plugins, { recursive: true });
+  const inv = (keys: string[]) => writeFileSync(join(plugins, 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: Object.fromEntries(keys.map((k) => [k, [{ scope: 'user', installPath: '/x' }]])) }));
+  try {
+    expect(captainMemoFromOtherMarketplace(home)).toBeNull();                       // no inventory yet
+    inv(['superpowers@claude-plugins-official', 'captain-memo@claude-plugins-official']);
+    expect(captainMemoFromOtherMarketplace(home)).toBe('claude-plugins-official');
+    inv(['captain-memo@captain-memo', 'captain-memo-extra@other']);
+    expect(captainMemoFromOtherMarketplace(home)).toBeNull();                       // ours, and a different plugin
+    writeFileSync(join(plugins, 'installed_plugins.json'), '{not json');
+    expect(captainMemoFromOtherMarketplace(home)).toBeNull();
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
