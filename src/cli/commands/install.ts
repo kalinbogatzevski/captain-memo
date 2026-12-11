@@ -888,7 +888,7 @@ function composeWorkerEnvBody(lines: string[], existingEnvPath: string): { body:
   return { body: full.join('\n') + '\n', kept };
 }
 
-function writeWorkerEnv(cfg: WizardConfig, paths: ModePaths): void {
+export function writeWorkerEnv(cfg: WizardConfig, paths: ModePaths): void {
   const dir = dirname(paths.envFile);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o755 });
   const dataDir = paths.mode === 'user'
@@ -897,7 +897,10 @@ function writeWorkerEnv(cfg: WizardConfig, paths: ModePaths): void {
   // Read the EXISTING file before overwriting so hand-added keys survive the reinstall.
   const { body, kept } = composeWorkerEnvBody(workerEnvLines(cfg, dataDir), paths.envFile);
   backupWorkerEnv(paths.envFile);       // the previous state survives the rewrite as worker.env.bak
-  writeFileSync(paths.envFile, body, { mode: 0o644 });
+  // It holds API keys: owner-only. The mode applies only when the file is created, so chmod too (an older
+  // installer left it 0644, #1757). POSIX only: installWindows writes its own copy and icacls-locks it.
+  writeFileSync(paths.envFile, body, { mode: 0o600 });
+  chmodSync(paths.envFile, 0o600);
   ok(`wrote ${paths.envFile}${kept > 0 ? ` (preserved ${kept} hand-added setting${kept === 1 ? '' : 's'})` : ''}`);
 }
 

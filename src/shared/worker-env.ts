@@ -89,7 +89,8 @@ export function setWorkerEnvVar(key: string, value: string, path: string = worke
     lines.push(entry);
   }
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, lines.join('\n') + '\n');
+  writeFileSync(path, lines.join('\n') + '\n', { mode: 0o600 });
+  lockWorkerEnvFile(path);   // it holds API keys: owner-only, also when an older install left it 0644 (#1757)
 }
 
 /**
