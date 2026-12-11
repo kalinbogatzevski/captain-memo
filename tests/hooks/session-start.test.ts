@@ -7,6 +7,10 @@ import { tmpdir } from 'os';
 // the .worker-transition breadcrumb, .install-version) and default to the real ~/.captain-memo —
 // which is how test litter reached a developer's live data dir once already.
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), 'captain-memo-hooktest-'));
+// The hooks tell "installed but down" from "nothing installed" by worker.env (#1752). Every test below runs as an
+// INSTALLED machine unless it passes its own CAPTAIN_MEMO_CONFIG_DIR: the preload pins an empty scratch config dir.
+const INSTALLED_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'captain-memo-hooktest-config-'));
+writeFileSync(join(INSTALLED_CONFIG_DIR, 'worker.env'), 'CAPTAIN_MEMO_EMBEDDER=skip\n');
 
 import { readFileSync } from 'fs';
 import { spawn } from 'bun';
@@ -54,13 +58,13 @@ beforeAll(() => {
   port = server.port ?? 0;
 });
 
-afterAll(() => server.stop());
+afterAll(() => { server.stop(); rmSync(INSTALLED_CONFIG_DIR, { recursive: true, force: true }); });
 
 async function runHook(env: Record<string, string> = {}) {
   const proc = spawn({
     cmd: ['bun', HOOK_PATH],
     stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
-    env: { ...process.env, CAPTAIN_MEMO_DATA_DIR: TEST_DATA_DIR, CAPTAIN_MEMO_WORKER_PORT: String(port), ...env },
+    env: { ...process.env, CAPTAIN_MEMO_DATA_DIR: TEST_DATA_DIR, CAPTAIN_MEMO_CONFIG_DIR: INSTALLED_CONFIG_DIR, CAPTAIN_MEMO_WORKER_PORT: String(port), ...env },
   });
   proc.stdin.write(FIXTURE);
   proc.stdin.end();
@@ -149,6 +153,42 @@ test('SessionStart — a STALE breadcrumb falls through to the honest degraded b
     expect(stdout).toContain('unreachable');
     expect(stdout).not.toContain('still starting up');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// #1752: a plugin installed from the directory with no worker install on this machine. Nothing to heal (a PATH-first fake
+// `systemctl` proves no restart is tried, self-heal ON), and the banner says "not installed" plus the one step that fixes it.
+// An installed-but-stopped worker keeps "worker unreachable" (the STALE-breadcrumb test above runs installed).
+test.skipIf(process.platform === 'win32' || existsSync('/etc/captain-memo/worker.env'))('SessionStart — no install on this machine: "not installed" banner with the setup step, and no self-heal', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'cm-fake-systemctl-'));
+  const calls = join(bin, 'calls.log');
+  writeFileSync(join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> '${calls}'\nexit 0\n`);
+  chmodSync(join(bin, 'systemctl'), 0o755);
+  const emptyConfig = mkdtempSync(join(tmpdir(), 'cm-no-install-'));
+  try {
+    const { stdout, exitCode } = await runHook({
+      CAPTAIN_MEMO_CONFIG_DIR: emptyConfig,
+      CAPTAIN_MEMO_WORKER_PORT: '1',
+      CAPTAIN_MEMO_DISABLE_SELF_HEAL: '0',
+      CAPTAIN_MEMO_SESSION_START_TIMEOUT_MS: '300',
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+    });
+    expect(exitCode).toBe(0);
+    const msg = JSON.parse(stdout).systemMessage as string;
+    expect(msg).toContain('⚓ Captain Memo — not installed');
+    expect(msg).toContain('/captain-memo:setup');
+    expect(msg).not.toContain('unreachable');
+    expect(existsSync(calls)).toBe(false);   // nothing to start, so systemctl is never called
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(emptyConfig, { recursive: true, force: true });
+  }
+});
+
+test('SessionStart — installed but stopped (worker.env present, nothing listening) keeps "worker unreachable"', async () => {
+  const { stdout } = await runHook({ CAPTAIN_MEMO_WORKER_PORT: '1', CAPTAIN_MEMO_DISABLE_SELF_HEAL: '1', CAPTAIN_MEMO_SESSION_START_TIMEOUT_MS: '300' });
+  const msg = JSON.parse(stdout).systemMessage as string;
+  expect(msg).toContain('worker unreachable');
+  expect(msg).not.toContain('/captain-memo:setup');
 });
 
 // Homework due times. The hook runs on the real clock, so these use a due time far in the past and one far in the future;

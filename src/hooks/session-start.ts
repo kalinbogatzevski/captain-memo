@@ -16,6 +16,7 @@ import { restartWorker } from '../shared/worker-control.ts';
 import { probeWorkerAlive } from '../shared/worker-health-probe.ts';
 import { acquireHealLock, releaseHealLock } from '../shared/worker-heal-lock.ts';
 import { readVacuumLock, VACUUM_PAUSED_LINE } from '../shared/vacuum-lock.ts';
+import { workerInstalled, SETUP_HINT } from '../shared/install-state.ts';
 
 interface SessionStartPayload {
   session_id?: string;
@@ -148,6 +149,12 @@ function formatDegradedBanner(detail: string): string {
     '  Details: ~/.captain-memo/logs/hook.log',
     '',
   ].join('\n');
+}
+
+// Shown when nothing answers AND there is no install on this machine (#1752): a plugin installed from the directory,
+// which ships no worker. "Unreachable" would send the user hunting for a worker that never existed.
+export function formatNotInstalledBanner(): string {
+  return ['', '', '⚓ Captain Memo — not installed', '─'.repeat(60), `  ${SETUP_HINT}`, ''].join('\n');
 }
 
 // Shown when the worker is unreachable but LEFT A NOTE saying why: it is restarting itself onto a
@@ -337,7 +344,9 @@ export async function main(): Promise<void> {
   // A live `captain-memo vacuum` owns the stores: the worker is down on purpose, starting it would only race the vacuum (#1628).
   const vacuum = running || inTransition ? null : readVacuumLock();
   const stale = !updatedThisSession && !transition && running && !!stats.body && stats.body.version !== undefined && compareSemver(VERSION, stats.body.version) > 0;
-  if (!selfHealOff && !inTransition && (!running || stale)) {
+  // No worker answered and nothing is installed here (#1752): there is no service to start, so no self-heal either.
+  const notInstalled = !running && !inTransition && !workerInstalled();
+  if (!selfHealOff && !inTransition && !notInstalled && (!running || stale)) {
     try {
       const { getServiceManager } = await import('../services/service-manager/index.ts');
       const sm = getServiceManager();
@@ -486,6 +495,13 @@ export async function main(): Promise<void> {
       continue: true,
       ...articles,
       systemMessage: withNotice(formatTransitionBanner(inTransition, willAnnounce)),
+    }));
+  } else if (notInstalled) {
+    // Not a failure of anything installed: no hook.log line and no degraded flag (the user restarts Claude after setup).
+    writeStdout(JSON.stringify({
+      continue: true,
+      ...articles,
+      systemMessage: withNotice(formatNotInstalledBanner()),
     }));
   } else {
     // Worker unreachable / timed out / errored / empty body: log it AND tell the
