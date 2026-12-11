@@ -5,7 +5,7 @@ description: Health probe across the worker, embedder, summarizer, queue, vector
 
 # Captain Memo — doctor (health probe)
 
-When invoked, run a comprehensive health check and report PASS/WARN/FAIL for each component, with one-line remediation hints when something's not green.
+When invoked, run `captain-memo doctor` and show its output as-is; add a one-line next step only for a FAIL.
 
 ## What to do
 

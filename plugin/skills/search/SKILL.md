@@ -5,7 +5,7 @@ description: Hybrid search across Captain Memo's local memory + skills + observa
 
 # Captain Memo — direct search
 
-When the user invokes this skill, they want a direct hybrid search against Captain Memo's local index. Don't reason about it — just run it.
+When the user invokes this skill, they want a direct hybrid search against Captain Memo's local index.
 
 ## What to do
 

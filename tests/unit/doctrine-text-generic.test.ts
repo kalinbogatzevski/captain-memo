@@ -15,7 +15,7 @@ test('LOCAL_ARTICLES keeps the lesson of the overwrite incident and states no da
 });
 
 test('the work_active tool text keeps its stale-claim warning and states no date or name', () => {
-  expect(workActive.description).toContain('READ `stale` BEFORE YOU DEFER TO A CLAIM');
+  expect(workActive.description).toContain('Before deferring to a claim, check `stale`');
   expect(workActive.description).toContain('(once a live one was taken for dead and its work overwritten)');
   for (const re of INCIDENT) expect(workActive.description).not.toMatch(re);
 });

@@ -105,7 +105,6 @@ export const TOOLS = [
       properties: {
         query: { type: 'string' },
         type: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'] },
-        project: { type: 'string' },
         top_k: { type: 'number', default: 5 },
       },
       required: ['query'],
@@ -209,14 +208,13 @@ export const TOOLS = [
   },
   {
     name: 'search_observations',
-    description: 'Search across captured session observations.',
+    description: 'Search the observations: summaries of past sessions (what was done, decided or learned), written by the configured summarizer. Returns snippets with doc_ids (open one whole with get_full).',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
         type: { type: 'string', enum: ['bugfix', 'feature', 'refactor', 'discovery', 'decision', 'change'] },
         files: { type: 'array', items: { type: 'string' } },
-        since: { type: 'string' },
         top_k: { type: 'number', default: 5 },
       },
       required: ['query'],
@@ -224,12 +222,11 @@ export const TOOLS = [
   },
   {
     name: 'search_all',
-    description: 'Unified search across all configured channels (memory + skill + observation + remote). Returns merged top-K.',
+    description: 'Unified search across every channel this captain indexes (memory, skills, observations). Returns merged top-K.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
-        channels: { type: 'array', items: { type: 'string', enum: ['memory', 'skill', 'capability', 'observation', 'remote'] } },
         top_k: { type: 'number', default: 10 },
       },
       required: ['query'],
@@ -237,7 +234,7 @@ export const TOOLS = [
   },
   {
     name: 'get_full',
-    description: 'Retrieve full content of a hit by its doc_id (returned in search results).',
+    description: 'The whole document behind any search hit, by its doc_id.',
     inputSchema: {
       type: 'object',
       properties: { doc_id: { type: 'string' } },
@@ -268,7 +265,7 @@ export const TOOLS = [
   {
     name: 'work_set',
     description:
-      'Coordination board: publish or refresh a transient claim that YOU are working on something right now, then immediately get back any OTHER active sessions on this machine that overlap yours by TOPIC, by FILES, or by MEANING. Call this before diving into a codebase area, and re-call periodically (it is a heartbeat that keeps the lease alive). Other AI sessions on this machine (Claude, Codex, Gemini, Cursor all share one captain) see your claim at once. ALWAYS pass `topics`: 1–5 short tags for WHAT the work is about ("billing-rounding", "installer-windows") — two sessions on one topic are the collision that matters, whatever files they touch; a claim without topics is untitled work. Pass `agent` so the claim reads "codex on this captain", and `files` as EVERY file you will write or deploy, as absolute paths (a relative path is resolved against the repository root of this session). Claims are leases that auto-expire (default 30 min) and end with their session\'s process, so a crashed session does not hold an area. A LIVE claim on this machine BLOCKS edits and uploads of the same files by other sessions (the hook refuses them; only the user can lift that by typing `override: <file>`); a stale claim, or a Codex or Gemini claim on Windows (no process id is found there), only warns. Returns { session_id, topics, overlaps[], semantic }: each overlap says `kind` (topics | files | semantic | repo) and what is shared, and one with `stale: true` (and `age_s`) is a peer with no recent edit, not necessarily ended (it may only be reading or testing): never edit or deploy over it, stop and tell the user which session holds it; `semantic.degraded` true means the meaning-match half is currently off (embedder down) — then topic and file overlap are all you have, say so if you rely on it.',
+      'Coordination board: publish or refresh a transient claim that YOU are working on something right now, then immediately get back any OTHER active sessions on this machine that overlap yours by TOPIC, by FILES, or by MEANING. Call this before diving into a codebase area. Where a PreToolUse hook runs, your edits renew the file claim; your declared what and topics last for ttl_s, so set ttl_s to the expected length of the work, or call again to keep them past it or to change them. Other AI sessions on this machine (Claude, Codex, Gemini, Cursor all share one captain) see your claim at once. `topics` (1–5 short tags for what the work is about: "billing-rounding", "installer-windows") is what matches two sessions on the same subject, the collision that matters whatever files they touch; a claim without topics is matched only by files, repository and meaning. Pass `agent` so the claim reads "codex on this captain", and `files` as EVERY file you will write or deploy, as absolute paths (a relative path is resolved against the repository root of this session). Claims are leases that auto-expire (default 30 min) and end with their session\'s process, so a crashed session does not hold an area. A LIVE claim on this machine BLOCKS edits and uploads of the same files by other sessions (the hook refuses them; only the user can lift that by typing `override: <file>`); a stale claim, or a Codex or Gemini claim on Windows (no process id is found there), only warns. Returns { session_id, topics, overlaps[], semantic }: each overlap says `kind` (topics | files | semantic | repo) and what is shared, and one with `stale: true` (and `age_s`) is a peer with no recent edit, not necessarily ended (it may only be reading or testing): never edit or deploy over it, stop and tell the user which session holds it; `semantic.degraded` true means the meaning-match half is currently off (embedder down) — then topic and file overlap are all you have, say so if you rely on it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -284,7 +281,7 @@ export const TOOLS = [
   },
   {
     name: 'todo_add',
-    description: 'File HOMEWORK on this captain: an idea or a task for later — not for now. Kept per captain (every AI session on this machine shares the list; Claude Code, Codex and Gemini sessions see the open items at start, other tools call todo_list), with a lifecycle open → claimed → done. Use it when the user says "idea:", "todo:", "later:", "note for later", or when you notice work that should happen but not in this session. NOT a memory (that is `remember`: a fact to recall) and NOT a work claim (that is `work_set`: what you are doing right now). Returns the item with its number (#12) and how many are open.',
+    description: 'File homework on this captain: an idea or a task for later — not for now. Kept per captain (every AI session on this machine shares the list; Claude Code, Codex and Gemini sessions see the open items at start, other tools call todo_list), with a lifecycle open → claimed → done. Use it when the user says "idea:", "todo:", "later:", "note for later", or when you notice work that should happen but not in this session. Not a memory (that is `remember`: a fact to recall) and not a work claim (that is `work_set`: what you are doing right now). Returns the item with its number (#12) and how many are open.',
     inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'What to do, in one or two lines; the first line is the title.' }, topics: { type: 'array', items: { type: 'string' }, description: 'Optional 1–5 kebab tags, like work_set topics.' }, project: { type: 'string', description: 'Optional project it belongs to; defaults to this cwd\'s project.' }, due: { type: 'string', description: 'Optional: when it is due, an ISO 8601 date or date-time ("2026-10-01T00:05"; no zone = this host\'s local time, a bare date = its midnight). From then on the session-start list in Claude Code shows it first, marked due; todo_list returns it with its due time. A reminder: nothing runs by itself.' } }, required: ['text'] },
   },
   {
@@ -310,7 +307,7 @@ export const TOOLS = [
   {
     name: 'work_active',
     description:
-      'Coordination board: list the live work claims on this captain with their topics, `topic_contention` (every topic two or more sessions hold right now, with who), and, if you pass your session_id, `overlaps_with_mine` by topic / files / repo. `semantic.degraded` true means meaning-match is off (embedder down) — the board is then topics + files only. Call this to see who else is working on what before you start. READ `stale` BEFORE YOU DEFER TO A CLAIM: every row carries age_s (seconds since it was last refreshed) and stale:true once that passes the ceiling. A claim is refreshed by edits, so stale means no recent edit: the session may have died, or may only be reading or testing (once a live one was taken for dead and its work overwritten). Before writing files a stale claim holds, stop and tell the user which session holds it and let them decide. Never wait out a stale lease on your own: that blocks real work for the rest of its TTL.',
+      'Coordination board: list the live work claims on this captain with their topics, `topic_contention` (every topic two or more sessions hold right now, with who), and, if you pass your session_id, `overlaps_with_mine` by topic / files / repo. `semantic.degraded` true means meaning-match is off (embedder down) — the board is then topics + files only. Call this to see who else is working on what before you start. Before deferring to a claim, check `stale`: every row carries age_s (seconds since it was last refreshed) and stale:true once that passes the ceiling. A claim is refreshed by edits, so stale means no recent edit: the session may have died, or may only be reading or testing (once a live one was taken for dead and its work overwritten). Before writing files a stale claim holds, stop and tell the user which session holds it and let them decide. Never wait out a stale lease on your own: that blocks real work for the rest of its TTL.',
     inputSchema: {
       type: 'object',
       properties: {
