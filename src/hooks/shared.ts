@@ -16,6 +16,7 @@ import { fileURLToPath } from 'url';
 import { DEFAULT_WORKER_PORT } from '../shared/paths.ts';
 import { detectRepoRootSync } from '../worker/branch.ts';
 import { loadWorkerEnv, workerEnvLoadedKeys } from '../shared/worker-env.ts';
+import { workerInstalled } from '../shared/install-state.ts';
 import { folderProjectKey, projectKey } from '../shared/project-key.ts';
 import { workerAuthHeaders } from '../shared/worker-auth.ts';
 import { redactedHead } from '../worker/capture/shared.ts';
@@ -165,6 +166,9 @@ export function workerFailureMessage(path: string, res: FetchResult<unknown>): s
  *  Discarding the workerFetch result is exactly how a silent freeze hides — the
  *  same failure mode as the v0.2.3 dispatch regression, only undebuggable. */
 export function logWorkerFailure(event: string, path: string, res: FetchResult<unknown>): void {
+  // Refused, with no worker installed here (#1752): that is "not installed", which the banner and the MCP tools already
+  // say, not an outage. Logging it wrote a line per hook event. The install check runs only on a refused call.
+  if (!res.ok && res.status === 0 && !res.timedOut && !workerInstalled()) return;
   const msg = workerFailureMessage(path, res);
   if (msg) logHookError(event, new Error(msg));
 }

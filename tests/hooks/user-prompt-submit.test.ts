@@ -1,6 +1,6 @@
 import { test, expect, beforeAll, afterAll } from 'bun:test';
 import { join } from 'path';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync } from 'fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync, chmodSync } from 'fs';
 import { tmpdir } from 'os';
 import { spawn } from 'bun';
 import { startWorker, type WorkerHandle } from '../../src/worker/index.ts';
@@ -378,4 +378,31 @@ test('homework wait: 6 s under Claude Code, the rest of the host budget under a 
   expect(homeworkWaitMs(5_000, 600)).toBe(3_650);          // 5 s host, 0.6 s cold start, 0.75 s exit margin
   expect(homeworkWaitMs(5_000, 4_900)).toBe(0);            // budget already spent: answer at once
   expect(homeworkWaitMs(60_000, 100)).toBe(6_000);         // a roomy host never waits longer than Claude does
+});
+
+// #1752: a plugin installed from the directory with no worker install on this machine. Every prompt used to run a self-heal
+// with no service behind it (a /health re-probe, then a failing systemctl restart) and log the refused /inject/context to
+// hook.log. Nothing installed and nothing listening: no heal (a PATH-first fake systemctl proves it), no hook.log line.
+test.skipIf(process.platform === 'win32' || existsSync('/etc/captain-memo/worker.env'))('UserPromptSubmit — no install on this machine: no self-heal and no hook.log entry', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'cm-fake-systemctl-'));
+  const calls = join(bin, 'calls.log');
+  writeFileSync(join(bin, 'systemctl'), `#!/bin/sh\necho "$@" >> '${calls}'\nexit 0\n`);
+  chmodSync(join(bin, 'systemctl'), 0o755);
+  const home = mkdtempSync(join(tmpdir(), 'cm-no-install-home-'));
+  const emptyConfig = mkdtempSync(join(tmpdir(), 'cm-no-install-'));
+  try {
+    const { exitCode } = await runHook(FIXTURE, {
+      HOME: home,
+      CAPTAIN_MEMO_CONFIG_DIR: emptyConfig,
+      CAPTAIN_MEMO_DATA_DIR: join(home, '.captain-memo'),
+      CAPTAIN_MEMO_WORKER_PORT: '1',
+      CAPTAIN_MEMO_DISABLE_SELF_HEAL: '0',
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+    });
+    expect(exitCode).toBe(0);
+    expect(existsSync(calls)).toBe(false);                                        // nothing to start
+    expect(existsSync(join(home, '.captain-memo', 'logs', 'hook.log'))).toBe(false); // and nothing to report
+  } finally {
+    for (const d of [bin, home, emptyConfig]) rmSync(d, { recursive: true, force: true });
+  }
 });

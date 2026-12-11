@@ -4,6 +4,7 @@ import type { EnvelopePayload } from '../shared/types.ts';
 import { readVacuumLock, VACUUM_PAUSED_LINE } from '../shared/vacuum-lock.ts';
 import { parseHomeworkPrompt, homeworkFiledLine, type HomeworkItem } from '../worker/homework.ts';
 import { readTransition } from '../shared/worker-transition.ts';
+import { workerInstalled } from '../shared/install-state.ts';
 
 interface UserPromptSubmitPayload {
   prompt?: string;
@@ -145,7 +146,8 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
   // twice on 5 Dec 2026 (00:29:28 and 00:47:02 local), each into a "database is locked" crash loop. One plain line, no reclaim.
   const vacuum = result.ok || transition ? null : readVacuumLock();
   if (vacuum) logHookError('UserPromptSubmit', new Error(`${VACUUM_PAUSED_LINE} (pid ${vacuum.pid}) — skipping the reclaim`));
-  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== '1' && !transition && !vacuum) {
+  // Nothing installed on this machine (#1752): no service to restart, as in SessionStart.
+  if (!result.ok && process.env.CAPTAIN_MEMO_DISABLE_SELF_HEAL !== '1' && !transition && !vacuum && workerInstalled()) {
     try {
       const { acquireHealLock, releaseHealLock } = await import('../shared/worker-heal-lock.ts');
       if (acquireHealLock()) {
