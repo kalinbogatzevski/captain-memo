@@ -21,6 +21,10 @@ let port = 0;
 let root = '';        // a real git checkout, standing in for the shared repo
 let dataDir = '';
 let binDir = '';
+// The deploy guard blocks only on an installed machine (#1752): every test runs INSTALLED unless it passes its own
+// CAPTAIN_MEMO_CONFIG_DIR (the preload pins an empty scratch config dir).
+const INSTALLED_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'guard-e2e-config-'));
+writeFileSync(join(INSTALLED_CONFIG_DIR, 'worker.env'), 'CAPTAIN_MEMO_EMBEDDER=skip\n');
 const FILE = () => join(root, 'hr/functions.php');
 
 beforeAll(async () => {
@@ -48,7 +52,7 @@ afterAll(async () => { setSystemTime(); await worker.stop(); });
 function hookEnv(extra: Record<string, string>) {
   const base: Record<string, string | undefined> = { ...process.env };
   for (const k of Object.keys(base)) if (k.toUpperCase() === 'PATH') delete base[k];
-  return { ...base, PATH: `${binDir}${delimiter}${process.env.PATH}`, CAPTAIN_MEMO_DATA_DIR: dataDir, CAPTAIN_MEMO_WORKER_PORT: String(port), CAPTAIN_MEMO_DISABLE_SELF_HEAL: '1', ...extra };
+  return { ...base, PATH: `${binDir}${delimiter}${process.env.PATH}`, CAPTAIN_MEMO_DATA_DIR: dataDir, CAPTAIN_MEMO_WORKER_PORT: String(port), CAPTAIN_MEMO_DISABLE_SELF_HEAL: '1', CAPTAIN_MEMO_CONFIG_DIR: INSTALLED_CONFIG_DIR, ...extra };
 }
 
 async function hook(event: string, payload: unknown, env: Record<string, string> = {}) {
@@ -159,6 +163,17 @@ test('the kill switch CAPTAIN_MEMO_WORKBOARD_ENFORCE=0 turns the block back into
   const r = await hook('PreToolUse', { session_id: 'sess-K2', cwd: root, tool_name: 'Edit', tool_input: { file_path: join(root, 'hr/k.php') } }, { CAPTAIN_MEMO_WORKBOARD_ENFORCE: '0' });
   expect(r.json.hookSpecificOutput.permissionDecision).toBeUndefined();
   expect(r.json.hookSpecificOutput.additionalContext).toContain('WORK-BOARD OVERLAP');
+});
+
+// #1752: with nothing installed (a plugin from the directory, no worker) an `override:` could not be recorded, so the
+// same refusal is a warning: only CAPTAIN_MEMO_WORKBOARD_ENFORCE=0 would otherwise let the upload through.
+test('no worker installed: a deploy the guard would refuse is a warning, never a block', async () => {
+  writeFileSync(join(root, 'up.php'), '<?php // mine\n');
+  const r = await hook('PreToolUse', { session_id: 'sess-N', cwd: root, tool_name: 'Bash', tool_input: { command: 'scp up.php root@deploy.example.com:/srv/functions.php' } },
+    { PATH: `${binDir.replace(/bin$/, 'bin-md5')}${delimiter}${process.env.PATH}`, CAPTAIN_MEMO_CONFIG_DIR: mkdtempSync(join(tmpdir(), 'guard-e2e-noinstall-')), CAPTAIN_MEMO_WORKER_PORT: '1' });
+  expect(r.code).toBe(0);
+  expect(r.json.hookSpecificOutput.permissionDecision).toBeUndefined();
+  expect(r.json.hookSpecificOutput.additionalContext).toContain('DEPLOY BLOCKED: root@deploy.example.com:/srv/functions.php');
 });
 
 test('a deploy whose paths are in same-line shell variables and a for-loop is checked too', async () => {

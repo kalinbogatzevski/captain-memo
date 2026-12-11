@@ -27,6 +27,7 @@ import { patchFiles } from './post-tool-use.ts';
 import { detectRepoRootSync } from '../worker/branch.ts';
 import { globsOverlap } from '../worker/glob-overlap.ts';
 import { aiProcessPid } from '../shared/ai-process.ts';
+import { workerInstalled } from '../shared/install-state.ts';
 import { resolve, dirname } from 'path';
 
 interface PreToolUsePayload {
@@ -102,7 +103,9 @@ async function publishClaim(sid: string, cwd: string | undefined, touched: strin
       const moved = new Map(uploads.flatMap((u, i): [string, string][] => (remoteKey(u) === keys[i] ? [] : [[keys[i]!, remoteKey(u)]])));
       if (moved.size) { files = files.map((f) => moved.get(f) ?? f); touched = touched.map((f) => moved.get(f) ?? f); }
       if (res.deny) {
-        if (enforcing()) return { deny: res.deny, advisories: [] };
+        // Only where an `override:` can be recorded: with no worker answering and none installed (a plugin from the
+        // directory, #1752) only ENFORCE=0 could let the upload through, so there it warns.
+        if (enforcing() && (cur.ok || workerInstalled())) return { deny: res.deny, advisories: [] };
         advisories.push(res.deny);
       }
       advisories.push(...res.nudges);
