@@ -7,6 +7,9 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+### Changed
+- A `worker.env` written with the summarizer "skip" before this release has no summarizer line, which the worker read as `claude-oauth` whenever a Claude login was present. The next `captain-memo install` writes `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none` there, which turns the summarizer off and keeps no session events. To keep summarizing with your Claude login, put `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=claude-oauth` in `worker.env` and run `captain-memo restart`.
+
 ## [0.64.0] — 2026-12-10
 
 ### Added
