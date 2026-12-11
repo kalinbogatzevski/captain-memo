@@ -43,11 +43,14 @@ test('committed hook bundle dispatches end-to-end (UserPromptSubmit echoes the p
 // must no longer fall silent — it emits a "worker unreachable" banner so the user
 // can tell "worker is down" from "the hook regressed" (the ambiguity that made the
 // v0.2.3 outage so confusing). Closed worker port (1) forces /stats to fail fast.
-test('SessionStart emits a degraded banner (not silence) when the worker is unreachable', async () => {
+// Installed (a worker.env exists) but nothing answers: the degraded banner. With no worker.env the hook says
+// "not installed" instead (#1752), so each case gets its own config dir.
+function runSessionStartAgainstClosedPort(configDir: string): Promise<string> {
   const proc = Bun.spawn(['bun', BUNDLE, 'SessionStart'], {
     stdin: new TextEncoder().encode(JSON.stringify({ source: 'startup' })),
     env: {
       ...process.env,
+      CAPTAIN_MEMO_CONFIG_DIR: configDir,
       CAPTAIN_MEMO_WORKER_PORT: '1', // closed → /stats fails fast
       CAPTAIN_MEMO_SESSION_START_TIMEOUT_MS: '300',
       CAPTAIN_MEMO_DISABLE_SELF_HEAL: '1', // isolate the degraded-banner path (no self-heal)
@@ -55,10 +58,27 @@ test('SessionStart emits a degraded banner (not silence) when the worker is unre
     stdout: 'pipe',
     stderr: 'ignore',
   });
-  const out = await new Response(proc.stdout).text();
-  await proc.exited;
-  expect(out).toContain('systemMessage');
-  expect(out).toContain('worker unreachable');
+  return new Response(proc.stdout).text().then(async (out) => { await proc.exited; return out; });
+}
+
+test('SessionStart emits a degraded banner (not silence) when the worker is unreachable', async () => {
+  const cfg = mkdtempSync(join(tmpdir(), 'cm-installed-'));
+  try {
+    writeFileSync(join(cfg, 'worker.env'), 'CAPTAIN_MEMO_WORKER_PORT=1\n');
+    const out = await runSessionStartAgainstClosedPort(cfg);
+    expect(out).toContain('systemMessage');
+    expect(out).toContain('worker unreachable');
+  } finally { rmSync(cfg, { recursive: true, force: true }); }
+});
+
+test('SessionStart says "not installed" when nothing answers and there is no worker.env (#1752)', async () => {
+  const cfg = mkdtempSync(join(tmpdir(), 'cm-not-installed-'));
+  try {
+    const out = await runSessionStartAgainstClosedPort(cfg);
+    expect(out).toContain('not installed');
+    expect(out).toContain('/captain-memo:setup');
+    expect(out).not.toContain('worker unreachable');
+  } finally { rmSync(cfg, { recursive: true, force: true }); }
 });
 
 // A GitHub-marketplace install runs this bundle from Claude Code's plugin cache: a copy of plugin/ at

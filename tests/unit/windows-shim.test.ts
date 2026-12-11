@@ -105,6 +105,6 @@ test('wired: install writes to windowsCliShimPath(), doctor runs the row, the se
   expect(doctor.slice(doctor.indexOf('export async function doctorCommand('))).toContain('  checkWindowsShim();');
   expect(doctor).toMatch(/function checkWindowsShim\(\): void \{\s*if \(!isWindows\) return;/);
   const hook = read('src/hooks/session-start.ts');
-  expect(hook).toContain('[autoUpdateNotice, upgradeNotice, shimNotice]');
+  expect(hook).toContain('[autoUpdateNotice, upgradeNotice, driftNotice, shimNotice]');
   expect(hook).toMatch(/const shimNotice = \(autoUpdateNotice \|\| upgrade\) \? \(staleWindowsShimNotice\(\) \?\? ''\) : '';/);
 });
