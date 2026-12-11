@@ -15,6 +15,7 @@ import { VERSION } from './shared/version.ts';
 import { resolveProjectId, absoluteClaimFiles } from './hooks/shared.ts';
 import { aiProcessPid } from './shared/ai-process.ts';
 import { callWorker, healthFailureReason, WorkerCallError } from './shared/worker-call.ts';
+import { workerInstalled, SETUP_HINT } from './shared/install-state.ts';
 
 // Lives in hooks/shared.ts so the UserPromptSubmit hook (`override: <file>`) can use it without importing this module.
 export { absoluteClaimFiles };
@@ -442,7 +443,7 @@ export function reindexBusyText(message: string): string | null {
 export async function dispatchTool(
   name: string,
   args: unknown,
-  deps: { workerBase: string; sessionId: string; cwd: () => string } = defaultDispatchDeps(),
+  deps: { workerBase: string; sessionId: string; cwd: () => string; installed?: () => boolean } = defaultDispatchDeps(),
 ): Promise<{ content: { type: 'text'; text: string }[]; isError?: true }> {
   const { workerBase, sessionId, cwd } = deps;
   let result: unknown;
@@ -546,6 +547,12 @@ export async function dispatchTool(
     // A timed-out /remember or /reindex is NOT an error: the worker keeps running it, and isError would push the
     // caller into the retry that duplicates the write. The message carries the path's own "do not retry" hint.
     if (err instanceof WorkerCallError && err.kind === 'unconfirmed') return { content: [{ type: 'text', text: err.message }] };
+    // #1752: no worker answers and nothing is installed here (a plugin from the directory): say how to install, not
+    // "Error: ... not reachable". Only on a failed connection: a worker that answered (a remote one through a tunnel,
+    // with no worker.env here) keeps its own error. Every route goes through callWorker, which types refusals as 'unreachable'.
+    if (err instanceof WorkerCallError && err.kind === 'unreachable' && !(deps.installed ?? workerInstalled)()) {
+      return { content: [{ type: 'text', text: SETUP_HINT }], isError: true };
+    }
     const e = err as Error;
     return {
       content: [{ type: 'text', text: `Error: ${e.message}` }],

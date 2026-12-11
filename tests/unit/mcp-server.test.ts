@@ -1,6 +1,7 @@
 import { test, expect, beforeEach, afterEach } from 'bun:test';
 import { resolve } from 'path';
 import { dispatchTool, resolveWorkBoardSessionId, absoluteClaimFiles, TOOLS } from '../../src/mcp-server.ts';
+import { SETUP_HINT } from '../../src/shared/install-state.ts';
 
 // THE SELF-OVERLAP BUG. The PreToolUse auto-claim publishes under CLAUDE_CODE_SESSION_ID; minting an
 // unrelated `mcp-…` id put one session on the board twice, and work-notes.ts excludes self by EXACT
@@ -80,6 +81,31 @@ test('dispatchTool — a worker error (e.g. 500) surfaces as an MCP error, not a
     { workerBase: `http://127.0.0.1:${badPort}`, sessionId: 's1', cwd: () => '/tmp' },
   );
   expect(result.isError).toBe(true);
+});
+
+// #1752: a plugin installed from the directory with no worker install here. A connection failure then says how to install
+// instead of a bare "Error: ..."; an installed-but-down worker, and a live worker's own error, keep the error text.
+const deadBase = (): string => { const s = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') }); const p = s.port; s.stop(true); return `http://127.0.0.1:${p}`; };
+
+test('dispatchTool — nothing listening and nothing installed: the setup hint, still an error', async () => {
+  const r = await dispatchTool('search_all', { query: 'foo' }, { workerBase: deadBase(), sessionId: 's1', cwd: () => '/tmp', installed: () => false });
+  expect(r.isError).toBe(true);
+  expect(r.content[0]!.text).toBe(SETUP_HINT);
+});
+
+test('dispatchTool — nothing listening but installed (worker stopped): unchanged "Error: ..."', async () => {
+  const r = await dispatchTool('search_all', { query: 'foo' }, { workerBase: deadBase(), sessionId: 's1', cwd: () => '/tmp', installed: () => true });
+  expect(r.isError).toBe(true);
+  expect(r.content[0]!.text).toStartWith('Error: ');
+  expect(r.content[0]!.text).not.toContain('/captain-memo:setup');
+});
+
+test('dispatchTool — a live worker answering 500, nothing installed (remote worker): unchanged "Error: ..."', async () => {
+  server?.stop(true);
+  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('boom', { status: 500 }) });
+  const r = await dispatchTool('search_all', { query: 'foo' }, { workerBase: `http://127.0.0.1:${server.port}`, sessionId: 's1', cwd: () => '/tmp', installed: () => false });
+  expect(r.isError).toBe(true);
+  expect(r.content[0]!.text).toStartWith('Error: ');
 });
 
 // 2026-09-30: a relative work_set path never matched the hook's absolute claims, so two declared claims on the same
