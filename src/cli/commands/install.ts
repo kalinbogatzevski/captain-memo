@@ -902,6 +902,13 @@ export function writeWorkerEnv(cfg: WizardConfig, paths: ModePaths): void {
   // installer left it 0644, #1757). POSIX only: installWindows writes its own copy and icacls-locks it.
   writeFileSync(paths.envFile, body, { mode: 0o600 });
   chmodSync(paths.envFile, 0o600);
+  if (paths.mode === 'system') {
+    // The installer runs as root, but the worker (User= in the unit), the MCP server, the hooks and the CLI read this
+    // file as the real user: root-owned 0600 would lock them all out. Owner = that user; systemd reads it as root anyway.
+    const { user, group } = realUserAndGroup();
+    const r = spawnSync('chown', [`${user}:${group}`, paths.envFile], { encoding: 'utf-8' });
+    if (r.error || r.status !== 0) warn(`could not chown ${paths.envFile} to ${user} (${r.error?.message ?? r.stderr?.trim()}): the worker and the CLI cannot read it`);
+  }
   ok(`wrote ${paths.envFile}${kept > 0 ? ` (preserved ${kept} hand-added setting${kept === 1 ? '' : 's'})` : ''}`);
 }
 
