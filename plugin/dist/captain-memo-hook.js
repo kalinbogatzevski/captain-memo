@@ -2061,6 +2061,12 @@ var init_plugin_cache = __esm(() => {
 });
 
 // src/cli/plugin-cache-refresh.ts
+var exports_plugin_cache_refresh = {};
+__export(exports_plugin_cache_refresh, {
+  CACHE_REFRESH_LOCK: () => CACHE_REFRESH_LOCK,
+  captainMemoFromOtherMarketplace: () => captainMemoFromOtherMarketplace,
+  refreshPluginCacheIfStale: () => refreshPluginCacheIfStale
+});
 import { spawnSync as spawnSync4 } from "child_process";
 import { existsSync as existsSync11, mkdirSync as mkdirSync9, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
 import { homedir as homedir9 } from "os";
@@ -2107,6 +2113,17 @@ function activeCachedVersion(home = homedir9(), runningVersion) {
     first ??= m.version;
   }
   return first;
+}
+function captainMemoFromOtherMarketplace(home = homedir9()) {
+  try {
+    const inv = JSON.parse(readFileSync14(join17(home, ".claude", "plugins", "installed_plugins.json"), "utf-8"));
+    for (const key of Object.keys(inv.plugins ?? {})) {
+      const m = /^captain-memo@(.+)$/.exec(key);
+      if (m && m[1] !== "captain-memo")
+        return m[1];
+    }
+  } catch {}
+  return null;
 }
 function needsCacheRefresh(cachedVersion, runningVersion) {
   return cachedVersion !== null && cachedVersion !== runningVersion;
@@ -2891,8 +2908,9 @@ async function main2() {
   const inTransition = running ? null : transition;
   const vacuum = running || inTransition ? null : readVacuumLock();
   const stale = !updatedThisSession && !transition && running && !!stats.body && stats.body.version !== undefined && compareSemver(VERSION, stats.body.version) > 0;
+  const driftNotice = stale && (await Promise.resolve().then(() => (init_plugin_cache_refresh(), exports_plugin_cache_refresh))).captainMemoFromOtherMarketplace() !== null ? `\u2693 Captain Memo \u2014 worker v${stats.body.version} is older than plugin v${VERSION}. Type /captain-memo:setup to update the worker.` : "";
   const notInstalled = !running && !inTransition && !workerInstalled();
-  if (!selfHealOff && !inTransition && !notInstalled && (!running || stale)) {
+  if (!selfHealOff && !inTransition && !notInstalled && (!running || stale && !driftNotice)) {
     try {
       await Promise.resolve().then(() => init_service_manager());
       const sm = getServiceManager();
@@ -2958,9 +2976,9 @@ async function main2() {
     logHookError("SessionStart", err);
   }
   const upgrade = consumeUpgrade(DATA_DIR, VERSION);
-  const upgradeNotice = upgrade ? formatUpgradeBanner(upgrade.from, upgrade.to, await fetchNews(upgrade.from, upgrade.to)) : "";
+  const upgradeNotice = upgrade && !driftNotice ? formatUpgradeBanner(upgrade.from, upgrade.to, await fetchNews(upgrade.from, upgrade.to)) : "";
   const shimNotice = autoUpdateNotice || upgrade ? staleWindowsShimNotice() ?? "" : "";
-  const notices = [autoUpdateNotice, upgradeNotice, shimNotice].filter(Boolean).join(`
+  const notices = [autoUpdateNotice, upgradeNotice, driftNotice, shimNotice].filter(Boolean).join(`
 
 `);
   const withNotice = (banner) => notices ? `${notices}
@@ -4112,6 +4130,7 @@ function aiProcessPid(agents, start = process.ppid, root = "/proc", platform = p
 }
 
 // src/hooks/pre-tool-use.ts
+init_install_state();
 import { resolve as resolve9, dirname as dirname5 } from "path";
 var HOOK_TIMEOUT_MS3 = Number(process.env.CAPTAIN_MEMO_PRE_TOOL_USE_TIMEOUT_MS ?? 1500);
 var MAX_FILES = 25;
@@ -4155,7 +4174,7 @@ async function publishClaim(sid, cwd, touched, o) {
         touched = touched.map((f) => moved.get(f) ?? f);
       }
       if (res.deny) {
-        if (enforcing())
+        if (enforcing() && (cur.ok || workerInstalled()))
           return { deny: res.deny, advisories: [] };
         advisories.push(res.deny);
       }
