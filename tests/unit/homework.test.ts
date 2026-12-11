@@ -146,3 +146,10 @@ test('#957: todo_done(dropped) stores the marker; a plain re-close clears it', (
   expect(doneHomework(kv, '1', 's', 'obsolete', 2_000, true)?.dropped).toBe(true);
   expect(doneHomework(kv, '1', 's', 'did it after all', 3_000)).not.toHaveProperty('dropped');
 });
+
+test('homeworkStartLines: an item tagged problem reads as a report for the owner, not work to claim', () => {
+  const base = { by: 's', created_at: 0, done_at: null } as const;
+  const out = homeworkStartLines([{ ...base, id: '3', text: 'worker.env unreadable', topics: ['problem'] }, { ...base, id: '4', text: 'tidy logs', topics: [] }] as never, 0);
+  expect(out).toContain('#3 worker.env unreadable #problem — a problem report for the owner, not work to claim');
+  expect(out).not.toMatch(/#4 tidy logs.*problem report/);
+});

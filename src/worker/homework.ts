@@ -169,6 +169,6 @@ export function homeworkDueParts(it: HomeworkItem, now: number): [string, string
 /** The session-start line: what is waiting. Empty when nothing is open. Items that are due lead. */
 export function homeworkStartLines(items: HomeworkItem[], now: number = Date.now()): string {
   if (items.length === 0) return '';
-  const head = homeworkDueFirst(items, now).slice(0, 6).map((it) => { const [mark, due] = homeworkDueParts(it, now); return `  ${mark}#${it.id} ${it.text.split('\n')[0]!.slice(0, 100)}${due}${it.claimed_by ? ` (claimed by ${it.claimed_by})` : ''}${it.topics.length ? ` #${it.topics.join(' #')}` : ''}`; });
+  const head = homeworkDueFirst(items, now).slice(0, 6).map((it) => { const [mark, due] = homeworkDueParts(it, now); return `  ${mark}#${it.id} ${it.text.split('\n')[0]!.slice(0, 100)}${due}${it.claimed_by ? ` (claimed by ${it.claimed_by})` : ''}${it.topics.length ? ` #${it.topics.join(' #')}` : ''}${it.topics.includes('problem') ? ' — a problem report for the owner, not work to claim' : ''}`; });
   return [`📝 Open homework on this captain (${items.length}): todo_list() for all; todo_claim(id) before you start one; todo_done(id, note) when it is.`, ...head, ...(items.length > 6 ? [`  … ${items.length - 6} more`] : [])].join('\n');
 }
