@@ -11,7 +11,7 @@ Captain Memo runs on your own machine and keeps your data there. The author runs
 On your machine, mainly in two folders:
 
 - `~/.captain-memo` (or `CAPTAIN_MEMO_DATA_DIR`): the memory index and search databases; session summaries ("observations"); the queue of session events waiting to be summarized; a recall log of your prompts and what memory returned for them (`recall-audit.jsonl`, on by default, size-capped; `CAPTAIN_MEMO_RECALL_AUDIT=0` turns it off); logs and archives. With the `agy` summarizer it also holds a link to your Antigravity login token (a copy on Windows). On Linux and macOS the worker restricts this folder to your user (0700).
-- `~/.config/captain-memo` (`%APPDATA%\captain-memo` on Windows, or `CAPTAIN_MEMO_CONFIG_DIR`): `worker.env`, your settings and the API keys you entered, and `worker.token`, a random secret that local programs send to the worker (owner-only). On Windows `worker.env` is locked to your user; on Linux and macOS the installer currently creates it readable by other local users (0644), so run `chmod 600` on it if others use the machine.
+- `~/.config/captain-memo` (`%APPDATA%\captain-memo` on Windows, or `CAPTAIN_MEMO_CONFIG_DIR`): `worker.env`, your settings and the API keys you entered, and `worker.token`, a random secret that local programs send to the worker. Both are owner-only: `worker.env` is 0600 on Linux and macOS (a file an older version left readable by others is tightened the next time the installer writes it) and locked to your user on Windows.
 
 Notes you save with the `remember` tool (and summaries promoted to memory, if you turn promotion on) are written as Markdown files to Claude Code's memory folders: `~/.claude/projects/<project>/memory/`, or `~/.claude/memory` when there is no project.
 
@@ -47,7 +47,7 @@ The summarizer is also used for background passes over your summaries (grouping 
 
 Three defaults send data unless you change them:
 
-- With no summarizer set in `worker.env`, the worker uses `claude-oauth` whenever a Claude Code login is present. The installer's summarizer choice "skip" currently writes no summarizer line, so it does not stop this.
+- With no summarizer set in `worker.env`, the worker uses `claude-oauth` whenever a Claude Code login is present. The installer's summarizer choice "skip" writes `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none`, which turns the summarizer off: session events stay queued on this machine, and nothing (events, summaries or `remember` notes) is sent to any summarizer provider.
 - A headless install (`--yes`) with no `--embedder` picks `voyage-hosted`.
 - A headless install with no `--summarizer` picks the first of `claude-oauth`, `codex` and `agy` that is logged in on this machine (`claude-oauth` if none is), so session events can go to OpenAI or Google rather than Anthropic. A reinstall reuses the earlier `worker.env` (restored from `worker.env.bak` after an uninstall) unless flags override it.
 
@@ -62,7 +62,7 @@ None of these carries your memory or session data:
 - Installing: `git` and `bun install` download Captain Memo and its packages (GitHub, the npm registry). The `local-sidecar` embedder downloads Python packages (PyPI) and its model (Hugging Face).
 - `/captain-memo:setup`, only when you run it: looks up the newest release on GitHub, clones it, and, only if you agree, runs Bun's installer from bun.sh.
 - Auto-update, only if you set `CAPTAIN_MEMO_AUTO_UPDATE=1`: checks your clone's own git origin for release tags at most about once an hour; when there is a newer one, fast-forwards to it and runs `bun install` (npm registry).
-- Upload check: when a session uploads a file with `scp`, `rsync` or `ssh`, the plugin's hook first connects to that same server with your own ssh and reads the server copy's md5 (only the file paths are sent). If that copy is not your file, a committed version, or a copy the session fetched or uploaded, the upload is blocked until you type `override: <target>` (`CAPTAIN_MEMO_WORKBOARD_ENFORCE=0` makes it a warning). This hook works even before the worker is installed.
+- Upload check: when a session uploads a file with `scp`, `rsync` or `ssh`, the plugin's hook first connects to that same server with your own ssh and reads the server copy's md5 (only the file paths are sent). If that copy is not your file, a committed version, or a copy the session fetched or uploaded, the upload is blocked until you type `override: <target>` (`CAPTAIN_MEMO_WORKBOARD_ENFORCE=0` makes it a warning). This check runs even before the worker is installed; without a worker the override cannot be recorded, so there only `CAPTAIN_MEMO_WORKBOARD_ENFORCE=0` lets such an upload through.
 
 ## Changes to other tools' settings
 
