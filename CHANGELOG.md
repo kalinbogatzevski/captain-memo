@@ -7,8 +7,23 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.65.0] — 2026-12-11
+
+### Added
+- Ready for Claude Code's plugin directory: `plugin/README.md` says what runs, what is stored and what is sent where, `PRIVACY.md` is the privacy policy, and the plugin has an icon.
+- `/captain-memo:setup` installs the worker when you ask for it: it checks for Bun and git, asks which embedder and summarizer to use, clones the newest release and runs the installer. It also updates a worker that is older than the plugin.
+- A plugin installed without a worker says so: the session banner reads "not installed" and every MCP tool answers with how to install, instead of "worker unreachable". Hooks stop trying to start a service that does not exist and stop logging every refused call.
+- `captain-memo install --anthropic-key <key>` for the `anthropic` summarizer.
+
 ### Changed
+- `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none` turns the summarizer off: nothing is sent to any provider and session events are not kept. The installer's "skip" writes it; before, "skip" wrote no line and the worker fell back to `claude-oauth` whenever a Claude login was present. Doctor and the banner show it as off, not as an outage.
+- When the plugin comes from another marketplace and the worker is older, session start shows "worker vY is older than plugin vX" instead of restarting the worker every session.
+- The deploy guard only warns, never blocks, on a machine where nothing is installed and no worker answers.
+- The installer does not register a second copy of the plugin when Claude Code already has it from another marketplace.
 - A `worker.env` written with the summarizer "skip" before this release has no summarizer line, which the worker read as `claude-oauth` whenever a Claude login was present. The next `captain-memo install` writes `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none` there, which turns the summarizer off and keeps no session events. To keep summarizing with your Claude login, put `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=claude-oauth` in `worker.env` and run `captain-memo restart`.
+
+### Fixed
+- `worker.env` holds API keys and is now owner-only (0600) on Linux and macOS, also when an older install left it 0644; a `--system` install gives it to the user the worker runs as.
 
 ## [0.64.0] — 2026-12-10
 
