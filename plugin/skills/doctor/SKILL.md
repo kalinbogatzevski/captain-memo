@@ -27,6 +27,8 @@ If `captain-memo` isn't on PATH, fall back to the shim the installer wrote:
 
 ## On error
 
+If `captain-memo` is not found anywhere (not on PATH, no shim, no checkout in `known_marketplaces.json`), Captain Memo is not installed on this machine: only the plugin is. Say so, and point the user at `/captain-memo:setup`, which installs it when they ask.
+
 If even the CLI invocation fails, that's a sign something is broken at the install layer. Suggest:
 
 ```bash

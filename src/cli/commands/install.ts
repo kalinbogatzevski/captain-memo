@@ -96,6 +96,7 @@ interface InstallOptions {
   summarizer?: SummarizerProvider;
   openaiEndpoint?: string;
   openaiKey?: string;
+  anthropicKey?: string;
   // Raw --watch value: 'all-projects' | 'none' | <glob/path>. 'none' → skip.
   watch?: string;
   // Skip adding captain-memo's MCP tools to the user's settings `permissions.allow`.
@@ -175,6 +176,8 @@ export function parseInstallOptions(args: string[], env: NodeJS.ProcessEnv = pro
   if (openaiEndpoint !== undefined) opts.openaiEndpoint = openaiEndpoint;
   const openaiKey = flagValue(args, '--openai-key') ?? env.CAPTAIN_MEMO_OPENAI_API_KEY;
   if (openaiKey !== undefined) opts.openaiKey = openaiKey;
+  const anthropicKey = flagValue(args, '--anthropic-key');   // env ANTHROPIC_API_KEY stays the fallback in gatherConfig
+  if (anthropicKey !== undefined) opts.anthropicKey = anthropicKey;
   const watch = flagValue(args, '--watch') ?? env.CAPTAIN_MEMO_WATCH_MEMORY;
   if (watch !== undefined) opts.watch = watch;
 
@@ -632,10 +635,10 @@ export function gatherConfig(existing?: Partial<WizardConfig>, opts?: InstallOpt
   let summarizerOpenaiKey: string | undefined;
   let summarizerModel = 'claude-haiku-4-5';
   if (summarizer === 'anthropic') {
-    // No dedicated key flag; fall back to existing config then ANTHROPIC_API_KEY
-    // env (used as the prompt default interactively, returned directly headless).
+    // --anthropic-key wins; else existing config, then ANTHROPIC_API_KEY env
+    // (used as the prompt default interactively, returned directly headless).
     const anthropicDefault = existing?.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY ?? '';
-    anthropicApiKey = resolveText(undefined, nonInteractive, 'Anthropic API key (sk-ant-...)', anthropicDefault);
+    anthropicApiKey = resolveText(opts?.anthropicKey, nonInteractive, 'Anthropic API key (sk-ant-...)', anthropicDefault);
     summarizerModel = resolveText(undefined, nonInteractive, 'Summarizer model', (existing?.summarizer === 'anthropic' ? existing?.summarizerModel : undefined) ?? 'claude-haiku-4-5');
   } else if (summarizer === 'codex') {
     // Defaults to the 'default' sentinel = the account's own model. Naming a slug here
@@ -1474,6 +1477,8 @@ NON-INTERACTIVE (headless / CI / non-TTY stdin):
                                    (env CAPTAIN_MEMO_OPENAI_ENDPOINT)
   --openai-key <key>               OpenAI-compatible API key
                                    (env CAPTAIN_MEMO_OPENAI_API_KEY)
+  --anthropic-key <key>            Anthropic API key for --summarizer anthropic
+                                   (env ANTHROPIC_API_KEY)
   --watch <all-projects|none|path> Memory dirs to watch; a path/glob = custom
                                    (env CAPTAIN_MEMO_WATCH_MEMORY)
   --yes, -y                        No prompts; reuse existing config (flags/env override, defaults fill the rest)
