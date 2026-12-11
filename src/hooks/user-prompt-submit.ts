@@ -56,7 +56,7 @@ export function parseOverridePrompt(prompt: string, cwd: string | undefined): st
 
 /** "now 2026-12-11 20:51 +02:00": this host's local clock, put in front of the model on every prompt (SessionStart fires
  *  once, and a Remote Control session lives for days), so it can pace itself and read due times without a shell call.
- *  Plain Date getters, not Intl. MEASURED 2026-12-11 on the federation line (bun 1.4.2, Linux, cold process,
+ *  Plain Date getters, not Intl. MEASURED 2026-12-11 (bun 1.4.2, Linux, cold process,
  *  Europe/Sofia): the first local-time read loads the tz data, 22-24 ms (Intl: 32-61 ms); later reads 0.05 ms. main() runs it
  *  while the worker answers /inject/context, so the whole hook, 20 alternating runs against a stub worker: answering in 50 ms
  *  p50 222.7 -> 225.5 ms, answering at once 165.2 -> 190.5 ms (a real recall embeds and searches first). No file is read. */

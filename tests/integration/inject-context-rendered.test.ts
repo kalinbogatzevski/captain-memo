@@ -55,7 +55,7 @@ test('at a budget too small for every header: hit_count, k=, the recall audit an
   if (found < 4) throw new Error(`only ${found}/4 observations searchable`);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const r = await (await post('/inject/context', { prompt: 'what is the apple and what number does it have', top_k: 5, budget_tokens: 300 })).json() as any;
+  const r = await (await post('/inject/context', { prompt: 'what is the apple and what number does it have', top_k: 5, budget_tokens: 249 })).json() as any;
   const shown = TITLES.filter((t) => r.envelope.includes(`"${t}"`));
   expect(shown.length).toBeGreaterThan(0);
   expect(shown.length).toBeLessThan(4);   // the budget dropped some whole
