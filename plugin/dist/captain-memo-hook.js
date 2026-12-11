@@ -1469,7 +1469,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.65.0",
+    version: "0.66.0",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder. Replaces claude-mem.",
     type: "module",
     private: true,
@@ -2325,7 +2325,7 @@ function homeworkStartLines(items, now = Date.now()) {
   const head = homeworkDueFirst(items, now).slice(0, 6).map((it) => {
     const [mark, due] = homeworkDueParts(it, now);
     return `  ${mark}#${it.id} ${it.text.split(`
-`)[0].slice(0, 100)}${due}${it.claimed_by ? ` (claimed by ${it.claimed_by})` : ""}${it.topics.length ? ` #${it.topics.join(" #")}` : ""}`;
+`)[0].slice(0, 100)}${due}${it.claimed_by ? ` (claimed by ${it.claimed_by})` : ""}${it.topics.length ? ` #${it.topics.join(" #")}` : ""}${it.topics.includes("problem") ? " \u2014 a problem report for the owner, not work to claim" : ""}`;
   });
   return [`\uD83D\uDCDD Open homework on this captain (${items.length}): todo_list() for all; todo_claim(id) before you start one; todo_done(id, note) when it is.`, ...head, ...items.length > 6 ? [`  \u2026 ${items.length - 6} more`] : []].join(`
 `);
@@ -2334,6 +2334,15 @@ function homeworkStartLines(items, now = Date.now()) {
 // src/hooks/user-prompt-submit.ts
 init_worker_transition();
 init_install_state();
+
+// src/shared/format.ts
+function localStamp(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} ${off >= 0 ? "+" : "-"}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+}
+
+// src/hooks/user-prompt-submit.ts
 var HOST_EXIT_MARGIN_MS = 750;
 function homeworkWaitMs(hostTimeoutMs, elapsedMs) {
   if (hostTimeoutMs === undefined)
@@ -2350,6 +2359,7 @@ function parseOverridePrompt(prompt, cwd) {
   const files = [...local, ...raw.filter(remote)];
   return files.length ? files : null;
 }
+var clockLine = (d = new Date) => `now ${localStamp(d)}`;
 async function main(options = {}) {
   let payload = {};
   try {
@@ -2394,7 +2404,7 @@ async function main(options = {}) {
       writeStdout(prompt);
     return;
   }
-  const result = await workerFetch("/inject/context", {
+  const pending = workerFetch("/inject/context", {
     method: "POST",
     body: {
       prompt,
@@ -2405,6 +2415,8 @@ async function main(options = {}) {
     },
     timeoutMs
   });
+  const clock = clockLine();
+  const result = await pending;
   logWorkerFailure("UserPromptSubmit", "/inject/context", result);
   const transition = result.ok ? null : readTransition();
   if (transition) {
@@ -2434,20 +2446,21 @@ async function main(options = {}) {
       logHookError("UserPromptSubmit", err);
     }
   }
-  if (result.ok && result.body && result.body.envelope) {
-    if (options.structuredContextJson) {
-      writeStdout(JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: options.contextEventName ?? "UserPromptSubmit",
-          additionalContext: result.body.envelope
-        }
-      }));
-    } else {
-      writeStdout(result.body.envelope);
-      writeStdout(`
+  const envelope = result.ok && result.body && result.body.envelope ? result.body.envelope : "";
+  const context = envelope ? `${clock}
+${envelope}` : clock;
+  if (options.structuredContextJson) {
+    writeStdout(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: options.contextEventName ?? "UserPromptSubmit",
+        additionalContext: context
+      }
+    }));
+  } else {
+    writeStdout(context);
+    writeStdout(`
 
 `);
-    }
   }
   if (options.emitOriginalPrompt !== false)
     writeStdout(prompt);
@@ -3790,7 +3803,8 @@ function checkUploads(sid, uploads, opts = {}) {
       const v = decideDeploy(copy, known);
       if (!v.allow)
         return { deny: denyDeployText(u, v.md5, opts.holderOf?.(u.local)), nudges: [] };
-      nudges.push(deployNudge(u, v.note));
+      if (copy.kind === "error" || copy.kind === "md5" && !known.has(copy.md5))
+        nudges.push(deployNudge(u, v.note));
     }
   }
   for (const u of files) {

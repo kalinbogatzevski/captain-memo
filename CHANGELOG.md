@@ -7,6 +7,16 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.66.0] — 2026-12-11
+
+### Changed
+- The recall block is shorter (170 → 119 tokens with its tag) and reads its items as leads to check, not as the only allowed source; the `budget-tokens` attribute is gone from its tag. When recall finds nothing and nothing is degraded, nothing is injected at all, instead of a header over an empty body on every prompt.
+- Every prompt carries one line with this host's local date, time and UTC offset, so a long-lived session can read due times and pace itself without a shell call.
+- The deploy guard's reminder appears only when the server copy could not be checked or matches nothing known. Repeated on every upload, it taught the model to skip it.
+- Homework filed with the topic `problem` is listed at session start as a report for the owner, not as work to claim.
+- Tool descriptions say what each tool does, in plain sentences. The `project` filter of search_memory, the `since` filter of search_observations and the `channels` of search_all are gone: the worker never applied them, so a caller believed it had filtered.
+- The search and doctor skills: doctor shows `captain-memo doctor` as it prints it and adds a next step only for a failure.
+
 ## [0.65.0] — 2026-12-11
 
 ### Added
