@@ -139,7 +139,7 @@ After the wizard, **fully restart Claude Code** (quit the `claude` process, not 
 | Anthropic API | You want explicit per-token billing or don't have Max. |
 | Claude Code subprocess | OAuth not available; falls back to spawning `claude -p` per call (slower). |
 | OpenAI / Ollama / OpenRouter | You're routing to a different model fleet. |
-| Skip | Events queue but don't summarize (rare; you keep raw events for later). |
+| Skip | No summaries: session events are not kept and nothing is sent to a summarizer provider. |
 
 There is no fixed recommendation here: the wizard checks which of Claude, Codex and agy is actually logged in on this machine and recommends the first one that is — each option says whether it is logged in here, and a headless install takes that pick. If none of the three is logged in, the interactive wizard says so and tells you to log in and restart the worker; a headless install falls back to Claude via OAuth.
 

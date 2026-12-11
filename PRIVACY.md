@@ -47,7 +47,7 @@ The summarizer is also used for background passes over your summaries (grouping 
 
 Three defaults send data unless you change them:
 
-- With no summarizer set in `worker.env`, the worker uses `claude-oauth` whenever a Claude Code login is present. The installer's summarizer choice "skip" writes `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none`, which turns the summarizer off: session events stay queued on this machine, and nothing (events, summaries or `remember` notes) is sent to any summarizer provider.
+- With no summarizer set in `worker.env`, the worker uses `claude-oauth` whenever a Claude Code login is present. The installer's summarizer choice "skip" writes `CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none`, which turns the summarizer off: session events are not kept (not even queued on this machine), and nothing (events, summaries or `remember` notes) is sent to any summarizer provider.
 - A headless install (`--yes`) with no `--embedder` picks `voyage-hosted`.
 - A headless install with no `--summarizer` picks the first of `claude-oauth`, `codex` and `agy` that is logged in on this machine (`claude-oauth` if none is), so session events can go to OpenAI or Google rather than Anthropic. A reinstall reuses the earlier `worker.env` (restored from `worker.env.bak` after an uninstall) unless flags override it.
 

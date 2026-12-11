@@ -263,7 +263,7 @@ A service that cannot load its model stays up instead of crash-looping: `/health
 
 | Setting | Default | Notes |
 |---|---|---|
-| `CAPTAIN_MEMO_SUMMARIZER_PROVIDER` | `claude-oauth` | Uses your existing Claude login, no API key. `none` turns the summarizer off (the installer's `skip`): nothing is sent to a summarizer provider and session events stay queued. |
+| `CAPTAIN_MEMO_SUMMARIZER_PROVIDER` | `claude-oauth` | Uses your existing Claude login, no API key. `none` turns the summarizer off (the installer's `skip`): nothing is sent to a summarizer provider and session events are not kept. |
 | `CAPTAIN_MEMO_SUMMARIZER_MODEL` | provider-dependent | `claude-haiku-4-5` for `claude-oauth` / `anthropic` / `openai-compatible`; the alias `haiku` for `claude-code` (the CLI resolves it to the current release); the `default` sentinel — send no model, let the account choose — for `codex` and `agy`. |
 | `CAPTAIN_MEMO_SUMMARIZER_FALLBACKS` | provider-dependent | Tried in order on `model_not_found`. `claude-haiku-4-5-20251001,claude-sonnet-5` for the API providers; `default` for the three agent CLIs — the floor under any model you pin, so a retired name never leaves the summarizer with nothing to call. |
 | `CAPTAIN_MEMO_SUMMARIZER_TIMEOUT_MS` | `60000` (`120000` for `codex` and `agy`) | Per-call limit for `claude-oauth`, `claude-code`, `codex` and `agy`. The `anthropic` and `openai-compatible` providers do not read it. |

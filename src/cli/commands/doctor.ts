@@ -628,7 +628,7 @@ export function summarizerVerdict(sm: {
     return {
       name: 'summarizer',
       status: 'INFO',
-      detail: 'off by choice (CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none): session events stay queued on this machine, no ' +
+      detail: 'off by choice (CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none): session events are not kept, no ' +
         'observations are made and nothing is sent to a summarizer provider',
       remedy: 'to turn it on, set CAPTAIN_MEMO_SUMMARIZER_PROVIDER in worker.env to a provider, then `captain-memo restart`',
     };

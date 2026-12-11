@@ -346,6 +346,14 @@ test('POST /observation/flush — summarizer off on purpose (provider none) answ
       const res = await flush(off.port);
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ processed: 0, observations_created: 0, summarizer: 'off' });
+      // …and nothing is queued at all: queue.db does not grow, and a provider switched on later is sent no backlog.
+      const enq = await fetch(`http://localhost:${off.port}/observation/enqueue`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ session_id: 's', project_id: 'obs-off', prompt_number: 1, tool_name: 'Bash', tool_input_summary: 'ls', tool_result_summary: 'a', files_read: [], files_modified: [], ts_epoch: 1 }),
+      });
+      expect(enq.status).toBe(200);
+      expect(await enq.json()).toMatchObject({ queued: false, summarizer: 'off' });
+      expect(((await (await flush(off.port)).json()) as { pending_remaining: number }).pending_remaining).toBe(0);
     } finally { await off.stop(); }
     delete process.env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER;
     const down = await mk();

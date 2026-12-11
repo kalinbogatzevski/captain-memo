@@ -618,7 +618,7 @@ export function gatherConfig(existing?: Partial<WizardConfig>, opts?: InstallOpt
       { value: 'anthropic', label: 'Anthropic API (paid, sub-second, needs ANTHROPIC_API_KEY)' },
       { value: 'claude-code', label: 'Claude Code subprocess (`claude -p`) — slower but works without OAuth file' },
       { value: 'openai-compatible', label: 'OpenAI / Ollama / OpenRouter / etc. (any /v1/chat/completions)' },
-      { value: 'skip', label: "Skip — events queue but don't summarize" },
+      { value: 'skip', label: "Skip — no summaries; session events are not kept" },
     ],
     summarizerDefaultIdx,
   );
@@ -812,7 +812,7 @@ export function workerEnvLines(cfg: WizardConfig, dataDir: string): string[] {
     // User explicitly opted out of summarization. An ABSENT provider line means the claude-oauth default to the
     // worker, which sent a "skip" user's session events to Anthropic whenever a Claude login existed (#1752), so
     // write the explicit 'none' the worker reads as "no summarizer".
-    lines.push(`# Summarizer disabled by install wizard — observations queue but no summary chunk is produced.`);
+    lines.push(`# Summarizer disabled by install wizard — session events are not kept and no summary chunk is produced.`);
     lines.push(`# Re-enable later by replacing 'none' with one of: claude-oauth | claude-code | codex | agy | anthropic | openai-compatible.`);
     lines.push(`CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none`);
   } else {

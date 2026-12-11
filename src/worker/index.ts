@@ -4075,6 +4075,9 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
 
       if (req.method === 'POST' && url.pathname === '/observation/enqueue') {
         if (!obsQueue) return Response.json({ error: 'observation_pipeline_disabled' }, { status: 503 });
+        // Summarizer off by choice ('none', the installer's "skip", #1752): keep nothing. A queue nobody drains only grows,
+        // and a provider switched on later would be sent the whole backlog.
+        if (resolveSummarizerProviders(process.env[ENV_SUMMARIZER_PROVIDER]).off) return Response.json({ queued: false, summarizer: 'off' });
         const parsed = ObservationEnqueueSchema.safeParse(await req.json());
         if (!parsed.success) {
           return Response.json({ error: 'invalid_request', details: parsed.error.format() }, { status: 400 });
@@ -4629,7 +4632,7 @@ export async function buildWorkerOptionsFromEnv(): Promise<WorkerOptions> {
 
   if (!summarizerTransport && summarizerOff) {
     // The installer's "skip" (#1752): off on purpose. One line, and no claude-oauth default behind the user's back.
-    console.error(`[worker] summarizer off (${ENV_SUMMARIZER_PROVIDER}=none): observations queue but are not summarized; nothing is sent to a summarizer provider.`);
+    console.error(`[worker] summarizer off (${ENV_SUMMARIZER_PROVIDER}=none): session events are not kept and nothing is sent to a summarizer provider.`);
   } else if (!summarizerTransport) {
     console.error(
       `[worker] observation summarizer disabled — no provider in "${summarizerProviders.join(', ')}" could start.\n` +
