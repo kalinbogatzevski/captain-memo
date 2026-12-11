@@ -7,6 +7,11 @@ semantic-ish versioning while pre-1.0. Full notes for each release live on the
 
 ## [Unreleased]
 
+## [0.66.5] — 2026-12-11
+
+### Changed
+- The setup plugin's skill is now `/captain-memo-setup:guide`: it explains Captain Memo, what it reads, keeps and sends, and the install choices, from its own text, and hands the user the install guide to run in their own terminal. It no longer fetches the README and runs the install, which the directory's security scan refuses from an organization that is not verified ("loads code or instructions from outside the plugin").
+
 ## [0.66.4] — 2026-12-11
 
 ### Changed
