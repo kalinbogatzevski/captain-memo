@@ -69,7 +69,7 @@ test('the deny text names host:path, the fetch command and the override; the nud
   expect(d).toContain('held by 0b005e40 (claude, 20 min ago)');
   expect(d).toContain('`override: root@deploy.example.com:/var/www/hr/functions.php`');
   expect(d).not.toMatch(/\u2014/);
-  expect(deployNudge(t, 'matched HEAD')).toBe('DEPLOY: server copy of /var/www/hr/functions.php matched HEAD. Build a deploy from the LIVE copy plus your change, never from HEAD plus your change.');
+  expect(deployNudge(t, 'could not be checked (ssh timed out): fetch and diff before uploading')).toBe('DEPLOY: server copy of /var/www/hr/functions.php could not be checked (ssh timed out): fetch and diff before uploading. Build a deploy from the LIVE copy plus your change, never from HEAD plus your change.');
 });
 
 test('md5sum output lines parse; baselines keep the last five per target', () => {
@@ -142,16 +142,16 @@ test('incident replay: A deployed uncommitted v1; B uploading HEAD + its hunk is
   writeFileSync(local, '<?php // v1: A\'s uncommitted helpers\n// B hunk\n');
   const ok = checkUploads('B', up);
   expect(ok.deny).toBeUndefined();
-  expect(ok.nudges[0]).toContain('matched your fetched copy');
+  expect(ok.nudges).toEqual([]);   // matched your fetched copy: nothing to say
   // B's own edit-deploy-verify loop: the server now holds B's last upload
   writeFileSync(server, '<?php // v1: A\'s uncommitted helpers\n// B hunk\n');
   writeFileSync(local, '<?php // v1: A\'s uncommitted helpers\n// B hunk 2\n');
-  expect(checkUploads('B', up).nudges[0]).toContain('matched your last upload');
+  expect(checkUploads('B', up)).toEqual({ nudges: [] });   // matched your last upload
 });
 
 test('a new server file is allowed; an ssh failure fails open with a nudge; a target the override covers is not checked', () => {
   const up = parseTransfers(`scp hr/functions.php root@h1:${P(dir, 'server/hr/new.php')}`, join(dir, 'repo'), noDir).uploads;
-  expect(checkUploads('C', up).nudges[0]).toContain('is new');
+  expect(checkUploads('C', up)).toEqual({ nudges: [] });   // a new file: nothing to say
   process.env.FAKE_SSH_FAIL = '1';
   const r = checkUploads('C', parseTransfers(`scp hr/functions.php root@h1:${P(dir, 'server/hr/functions.php')}`, join(dir, 'repo'), noDir).uploads);
   delete process.env.FAKE_SSH_FAIL;
@@ -168,7 +168,7 @@ test('incident replay through variables: HEAD + hunk built in a scratchpad is de
   const cmd = `S=${scratch}; R=${P(dir, 'server')}\nscp -q $S/deploy.php root@h1:$R/hr/functions.php`;
   const up = parseTransfers(cmd, join(dir, 'repo'), noDir).uploads;
   writeFileSync(server, '<?php // v0 committed\n');                    // live == HEAD: safe, and known through cwd's repo
-  expect(checkUploads('B8', up, { cwd: join(dir, 'repo') }).nudges[0]).toContain('matched HEAD');
+  expect(checkUploads('B8', up, { cwd: join(dir, 'repo') })).toEqual({ nudges: [] });   // matched HEAD
   writeFileSync(server, '<?php // v1: A\'s helpers\n');               // A deployed in between
   expect(checkUploads('B-2', up, { cwd: join(dir, 'repo') }).deny).toContain('DEPLOY BLOCKED');
   writeFileSync(join(dir, 'repo/hr/functions.php'), '<?php // v0 committed\n');
@@ -183,7 +183,7 @@ test('commit, then deploy: a server still on the file\'s previous committed vers
   const up = parseTransfers(`scp hr/functions.php root@h1:${P(dir, 'server/hr/functions.php')}`, repo, noDir).uploads;
   const r = checkUploads('C2', up);
   expect(r.deny).toBeUndefined();
-  expect(r.nudges[0]).toContain('matched a recent commit');
+  expect(r.nudges).toEqual([]);   // matched a recent commit
 });
 
 test('loop-body assignments are never pinned to the first iteration; quotes inside tokens are dropped', () => {
@@ -252,7 +252,7 @@ test('scp f host:/dir with no trailing slash: when /dir is a directory the file 
   expect(checkUploads('D1', again, { skip: (k) => k === `root@h1:${srv}/functions.php` })).toEqual({ nudges: [] });
   // a directory that does not hold the file yet: new; a plain file path is read as before, in the same single ssh
   const fresh = parseTransfers(`scp hr/functions.php root@h1:${P(dir, 'server')}`, join(dir, 'repo'), noDir).uploads;
-  expect(checkUploads('D2', fresh).nudges[0]).toContain(`${P(dir, 'server')}/functions.php is new`);
+  expect(checkUploads('D2', fresh)).toEqual({ nudges: [] });   // ${server}/functions.php is new
   const m = remoteMd5s('root@h1', [], [srv, `${srv}/functions.php`], 3000, [srv, `${srv}/functions.php`]);
   expect(m.get(srv)).toEqual({ kind: 'absent', dir: true });
   expect(m.get(`${srv}/functions.php`)).toEqual({ kind: 'md5', md5: md5Of('<?php // peer\'s uncommitted deploy\n') });

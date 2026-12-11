@@ -430,7 +430,10 @@ export function checkUploads(sid: string, uploads: Transfer[], opts: { skip?: (k
       for (const e of base[remoteKey(u)] ?? []) known.set(e.md5, e.how === 'upload' ? 'your last upload' : 'your fetched copy');
       const v = decideDeploy(copy, known);
       if (!v.allow) return { deny: denyDeployText(u, v.md5, opts.holderOf?.(u.local)), nudges: [] };
-      nudges.push(deployNudge(u, v.note));
+      // Only when the note carries information: the copy could not be checked, or matches nothing known (deny-on-unknown
+      // off). On a match or a new file, HEAD plus the change IS the live copy plus the change, and a reminder repeated
+      // on every upload teaches the model to skip it.
+      if (copy.kind === 'error' || (copy.kind === 'md5' && !known.has(copy.md5))) nudges.push(deployNudge(u, v.note));
     }
   }
   for (const u of files) { const m = localMd5(u.local); if (m) recordBaseline(sid, remoteKey(u), m, 'upload'); }
