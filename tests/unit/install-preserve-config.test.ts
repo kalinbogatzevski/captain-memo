@@ -52,8 +52,8 @@ test('install --yes preserves key, non-default dim, models, providers, timeout, 
   expect(cfg.watchMemory).toBe('/custom/path/*.md');   // NOT reset to all-projects
 });
 
-// summarizer=skip is encoded as the ABSENCE of the provider line (the worker treats
-// an unknown provider as "fall back to default", so a literal =skip would re-enable it).
+// An older installer encoded summarizer=skip as the ABSENCE of the provider line; such a file still reads back as
+// skip. A new install writes CAPTAIN_MEMO_SUMMARIZER_PROVIDER=none (#1752, tested at the end of this file).
 test('summarizer=skip round-trips (absent provider line stays skip, not flipped)', () => {
   write([
     'CAPTAIN_MEMO_DATA_DIR=/home/u/.captain-memo',

@@ -17,3 +17,9 @@ test('parseInstallOptions — --anthropic-key reaches the options; absent, nothi
   expect(parseInstallOptions(['--yes', '--summarizer', 'anthropic', '--anthropic-key', 'sk-ant-x'], noEnv).anthropicKey).toBe('sk-ant-x');
   expect(parseInstallOptions(['--yes'], noEnv).anthropicKey).toBeUndefined();
 });
+
+// #1752: 'none' is how worker.env spells the installer's "skip"; as a flag or from that env it is skip, not an invalid value.
+test("parseInstallOptions — summarizer 'none' (flag or env) is skip", () => {
+  expect(parseInstallOptions(['--yes', '--summarizer', 'none'], noEnv).summarizer).toBe('skip');
+  expect(parseInstallOptions(['--yes'], { CAPTAIN_MEMO_SUMMARIZER_PROVIDER: 'none' } as NodeJS.ProcessEnv).summarizer).toBe('skip');
+});

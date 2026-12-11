@@ -153,8 +153,9 @@ export function parseInstallOptions(args: string[], env: NodeJS.ProcessEnv = pro
     EMBEDDER_VALUES,
     '--embedder',
   );
+  const rawSummarizer = flagValue(args, '--summarizer') ?? env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER;
   const summarizer = parseEnum(
-    flagValue(args, '--summarizer') ?? env.CAPTAIN_MEMO_SUMMARIZER_PROVIDER,
+    rawSummarizer?.trim().toLowerCase() === 'none' ? 'skip' : rawSummarizer,   // worker.env's spelling of skip (#1752)
     SUMMARIZER_VALUES,
     '--summarizer',
   );
@@ -568,7 +569,7 @@ export function loadExistingConfig(envPath: string): Partial<WizardConfig> {
   if (map['CAPTAIN_MEMO_EMBEDDER_API_KEY']) cfg.embedderApiKey = map['CAPTAIN_MEMO_EMBEDDER_API_KEY'];
   const dim = Number(map['CAPTAIN_MEMO_EMBEDDING_DIM']);
   if (map['CAPTAIN_MEMO_EMBEDDING_DIM'] && Number.isFinite(dim)) cfg.embeddingDimension = dim;
-  // ----- summarizer (skip == no provider line on one of our files) -----
+  // ----- summarizer (skip == a 'none' line, or no provider line on a file an older installer wrote) -----
   const sp = map['CAPTAIN_MEMO_SUMMARIZER_PROVIDER'];
   if (sp) cfg.summarizer = sp.trim().toLowerCase() === 'none' ? 'skip' : sp as SummarizerProvider;
   else if (isOurs) cfg.summarizer = 'skip';   // written by an installer from before 'none' (#1752)
