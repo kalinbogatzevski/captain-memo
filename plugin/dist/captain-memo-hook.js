@@ -1994,7 +1994,7 @@ var init_auto_update = __esm(() => {
 });
 
 // src/shared/plugin-cache.ts
-import { existsSync as existsSync9, readFileSync as readFileSync13, readdirSync as readdirSync4, statSync as statSync6 } from "fs";
+import { existsSync as existsSync10, readFileSync as readFileSync13, readdirSync as readdirSync4, statSync as statSync6 } from "fs";
 import { homedir as homedir8 } from "os";
 import { join as join16 } from "path";
 function normalizePath(p) {
@@ -2049,7 +2049,7 @@ var init_plugin_cache = __esm(() => {
 
 // src/cli/plugin-cache-refresh.ts
 import { spawnSync as spawnSync4 } from "child_process";
-import { existsSync as existsSync10, mkdirSync as mkdirSync9, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync9, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync as rmSync5, writeFileSync as writeFileSync9 } from "fs";
 import { homedir as homedir9 } from "os";
 import { join as join17, delimiter, isAbsolute as isAbsolute3 } from "path";
 function marketplacePointsAtCheckout(repoRoot, home = homedir9()) {
@@ -2075,7 +2075,7 @@ function findClaudeBinary(home = homedir9()) {
     return onPath;
   const exe = process.platform === "win32" ? "claude.exe" : "claude";
   for (const p of [join17(home, ".local", "bin", exe), join17(home, ".claude", "local", exe), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
-    if (existsSync10(p))
+    if (existsSync11(p))
       return p;
   }
   return null;
@@ -2158,16 +2158,16 @@ function codexHomeDir(home = homedir11(), env = process.env) {
 var init_codex_home = () => {};
 
 // src/cli/skill-refresh.ts
-import { existsSync as existsSync11, copyFileSync as copyFileSync2 } from "fs";
+import { existsSync as existsSync12, copyFileSync as copyFileSync2 } from "fs";
 import { join as join20 } from "path";
 function resolveMemoSkillSource(base = import.meta.dir) {
   return [
     join20(base, "..", "..", "skills", "captain-memo", "SKILL.md"),
     join20(base, "..", "portable", "captain-memo", "SKILL.md")
-  ].find((p) => existsSync11(p)) ?? null;
+  ].find((p) => existsSync12(p)) ?? null;
 }
 function refreshMemoSkills(source, home, deps = {}) {
-  const exists = deps.exists ?? existsSync11;
+  const exists = deps.exists ?? existsSync12;
   const copy = deps.copy ?? copyFileSync2;
   if (!exists(source))
     return [];
@@ -2670,6 +2670,16 @@ init_worker_control();
 init_worker_health_probe();
 init_worker_heal_lock();
 init_vacuum_lock();
+
+// src/shared/install-state.ts
+init_worker_env();
+import { existsSync as existsSync9 } from "fs";
+var SETUP_HINT = "Captain Memo's worker is not installed on this machine, so memory is off. Type /captain-memo:setup to install it, or see https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path";
+function workerInstalled(envPaths = workerEnvPaths()) {
+  return envPaths.some((p) => existsSync9(p));
+}
+
+// src/hooks/session-start.ts
 function fmtNum(n) {
   return n.toLocaleString("en-US");
 }
@@ -2755,6 +2765,10 @@ function formatDegradedBanner(detail) {
     "  Details: ~/.captain-memo/logs/hook.log",
     ""
   ].join(`
+`);
+}
+function formatNotInstalledBanner() {
+  return ["", "", "\u2693 Captain Memo \u2014 not installed", "\u2500".repeat(60), `  ${SETUP_HINT}`, ""].join(`
 `);
 }
 function formatTransitionBanner(t, willAnnounce, now = Date.now()) {
@@ -2871,7 +2885,8 @@ async function main2() {
   const inTransition = running ? null : transition;
   const vacuum = running || inTransition ? null : readVacuumLock();
   const stale = !updatedThisSession && !transition && running && !!stats.body && stats.body.version !== undefined && compareSemver(VERSION, stats.body.version) > 0;
-  if (!selfHealOff && !inTransition && (!running || stale)) {
+  const notInstalled = !running && !inTransition && !workerInstalled();
+  if (!selfHealOff && !inTransition && !notInstalled && (!running || stale)) {
     try {
       await Promise.resolve().then(() => init_service_manager());
       const sm = getServiceManager();
@@ -2974,6 +2989,12 @@ ${banner}` : banner;
       continue: true,
       ...articles,
       systemMessage: withNotice(formatTransitionBanner(inTransition, willAnnounce))
+    }));
+  } else if (notInstalled) {
+    writeStdout(JSON.stringify({
+      continue: true,
+      ...articles,
+      systemMessage: withNotice(formatNotInstalledBanner())
     }));
   } else {
     logHookError("SessionStart", new Error(workerFailureMessage("/stats", stats) ?? "worker /stats returned no body"));
@@ -3298,7 +3319,7 @@ function parseWrittenPaths(command, cwd, shell = "posix") {
 import { resolve as resolve8, basename as basename3, dirname as dirname4, join as join22, relative } from "path";
 import { createHash } from "crypto";
 import { homedir as homedir13 } from "os";
-import { existsSync as existsSync12, statSync as statSync7, readFileSync as readFileSync15, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
+import { existsSync as existsSync13, statSync as statSync7, readFileSync as readFileSync15, writeFileSync as writeFileSync10, mkdirSync as mkdirSync10 } from "fs";
 import { spawnSync as spawnSync5 } from "child_process";
 init_paths();
 init_branch();
@@ -3656,7 +3677,7 @@ function committedMd5s(file, remotePath, cwd) {
     if (rel.startsWith("..") && remotePath && cwd) {
       root = detectRepoRootSync(cwd);
       const parts = remotePath.split("/").filter(Boolean);
-      const i = root ? parts.findIndex((_, k) => existsSync12(join22(root, ...parts.slice(k)))) : -1;
+      const i = root ? parts.findIndex((_, k) => existsSync13(join22(root, ...parts.slice(k)))) : -1;
       rel = i >= 0 ? parts.slice(i).join("/") : "..";
     }
     if (!root || rel.startsWith(".."))
@@ -3708,7 +3729,7 @@ function recordBaseline(sid, key, md5, how) {
     const b = readBaselines(sid);
     b[key] = [...(b[key] ?? []).filter((e) => e.md5 !== md5), { md5, how }].slice(-5);
     const f = baseFile(sid);
-    if (!existsSync12(dirname4(f)))
+    if (!existsSync13(dirname4(f)))
       mkdirSync10(dirname4(f), { recursive: true });
     writeFileSync10(f, JSON.stringify(b));
   } catch {}

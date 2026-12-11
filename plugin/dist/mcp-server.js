@@ -16094,6 +16094,13 @@ async function callWorker(base, path, init = {}, opts = {}) {
   }
 }
 
+// src/shared/install-state.ts
+import { existsSync as existsSync4 } from "fs";
+var SETUP_HINT = "Captain Memo's worker is not installed on this machine, so memory is off. Type /captain-memo:setup to install it, or see https://github.com/kalinbogatzevski/captain-memo#install--pick-a-path";
+function workerInstalled(envPaths = workerEnvPaths()) {
+  return envPaths.some((p) => existsSync4(p));
+}
+
 // src/mcp-server.ts
 loadWorkerEnv();
 var WORKER_BASE2 = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
@@ -16545,6 +16552,9 @@ async function dispatchTool(name, args, deps = defaultDispatchDeps()) {
   } catch (err) {
     if (err instanceof WorkerCallError && err.kind === "unconfirmed")
       return { content: [{ type: "text", text: err.message }] };
+    if (err instanceof WorkerCallError && err.kind === "unreachable" && !(deps.installed ?? workerInstalled)()) {
+      return { content: [{ type: "text", text: SETUP_HINT }], isError: true };
+    }
     const e = err;
     return {
       content: [{ type: "text", text: `Error: ${e.message}` }],
