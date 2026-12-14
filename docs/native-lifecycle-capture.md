@@ -34,7 +34,7 @@ a session-start hook and a pre-tool hook for Codex and Gemini:
 | Kimi CLI | `UserPromptSubmit`, `PostToolUse`, `Stop` | none | none |
 
 The session-start hook hands the model the working rules and, since 0.57.11, the open homework: up to six
-items, due ones first, from one worker read bounded at 1.5 s. A worker that is down or slow adds nothing,
+items, due ones first (an item with the topic `problem` is marked as a problem report for the owner, not work to claim), from one worker read bounded at 1.5 s. A worker that is down or slow adds nothing,
 and the rules are sent either way. No session-start hook is wired for Kimi.
 
 A session counts as native only after `PostToolUse` reaches the worker; the other hooks do not change that.

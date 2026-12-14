@@ -99,6 +99,21 @@ vectors; the worker removes them hourly on its own and `captain-memo doctor` war
 Dry-run by default — it deletes, so it
 shows its work first. Safe to run with the worker up; queue.db is only shrunk when the worker is stopped.
 
+```bash
+captain-memo vacuum           # compact the vector index and hand back freed disk (the worker must be stopped)
+captain-memo vacuum --force   # stop the worker, vacuum, start it again
+```
+
+`vacuum` compacts the sparse chunks of the vector index slice by slice, switches the vector file to incremental
+auto-vacuum so the worker can hand freed pages back to the disk itself, trims finished queue rows to their dedupe key
+(session and prompt number, not the tool input and output), and runs SQLite's VACUUM on `meta.sqlite3`,
+`vector-db/embeddings.db` and `queue.db`. When the disk does not have 2.2 times the vector file's live size free, it
+keeps the compaction and skips that file's VACUUM, and says so. Each file's line shows its time. `captain-memo upgrade`
+runs the same step. While it runs it holds `.vacuum.lock` in the data dir: the worker waits instead of starting, and the
+session hooks, the watchdog and the auto-update pass skip their restarts and say `memory paused: maintenance (vacuum)
+running`. A killed vacuum stops blocking at once. Between vacuums the worker compacts the vector index in the
+background on its own and caps each vector-database WAL at 64 MiB.
+
 **About the plugin cache.** Upgrading re-points Claude Code at a new version directory under
 `~/.claude/plugins/cache/` and marks the old one `.orphaned_at`. Claude Code documents a 7-day grace
 period after which it collects the old tree; in practice trees survive well past it. This prunes only
@@ -170,7 +185,7 @@ Ideas and todos parked for later, per captain — every AI session on this machi
 
 - Type `idea: …`, `todo: …`, `homework: …` or `later: …` (`идея:` / `за после:`) at the start of a prompt (then `:`, `-` or `—`) and the prompt hook files it on this machine before the model acts on it. The prompt still reaches the model, with memory recall skipped; the model sees `📝 Filed as homework #N on this captain (not for now): …` and can just answer "noted" (not under Kimi CLI, whose prompt-hook output does not reach the model as of 1.52.0). The hook runs in Claude Code, and in Codex, Gemini and Kimi where `connect` wired their native hooks (Codex runs them only after you approve them once in `/hooks`). Elsewhere nothing files it automatically: the `todo_add` tool description, and the skill `connect` copies in where the tool reads it, ask the model to file it with `todo_add`. JetBrains gets the `todo_*` tools only once you add the MCP server in the IDE from the snippet `connect` writes.
 - `todo_add(text, topics, project, due)` files one from a session; `due` is optional: an ISO 8601 date (`2026-10-01`, this host's midnight) or date-time (`2026-10-01T09:30`, this host's local time unless it carries a zone), refused if it is not one or the date does not exist; `todo_list(status)` shows what is `open` (default), `done` (kept a week) or `all`; `todo_claim(id)` takes one, so every other session on this machine sees it as taken (advisory: claiming again just changes the holder); `todo_unclaim(id)` hands your own claim back without closing it (another session's claim is refused); `todo_done(id, note)` closes it.
-- Claude Code sessions list up to three open items in the session-start banner; an item whose due time has come leads it, marked `⏰ … (DUE since 2026-10-01 09:30)`, the one due longest ago first, and a due item still ahead shows `(due …)` in its place. A reminder only: nothing starts by itself. Codex and Gemini sessions are given the open homework at start, as context for the model rather than a banner: up to six items with their topics, due ones first, from one worker read bounded at 1.5 s (a worker that is down or slow adds nothing). It needs the `SessionStart` hook that `connect` installs, and Codex runs it only after you approve it once in `/hooks`; a `connect` from before 0.50.0 did not install it, so run `captain-memo connect` again, and open a new session after updating. For Kimi CLI, Antigravity, opencode, Cursor, Vibe, VS Code, JetBrains, goose and Claude Desktop no session-start hook is wired; their model calls `todo_list()`, which returns `due` in UTC.
+- Claude Code sessions list up to three open items in the session-start banner; an item whose due time has come leads it, marked `⏰ … (DUE since 2026-10-01 09:30)`, the one due longest ago first, and a due item still ahead shows `(due …)` in its place. A reminder only: nothing starts by itself. Codex and Gemini sessions are given the open homework at start, as context for the model rather than a banner: up to six items with their topics, due ones first (an item with the topic `problem` is marked as a problem report for the owner, not work to claim), from one worker read bounded at 1.5 s (a worker that is down or slow adds nothing). It needs the `SessionStart` hook that `connect` installs, and Codex runs it only after you approve it once in `/hooks`; a `connect` from before 0.50.0 did not install it, so run `captain-memo connect` again, and open a new session after updating. For Kimi CLI, Antigravity, opencode, Cursor, Vibe, VS Code, JetBrains, goose and Claude Desktop no session-start hook is wired; their model calls `todo_list()`, which returns `due` in UTC.
 - Worker routes: `POST /homework/add`, `GET /homework/list`, `POST /homework/claim`, `POST /homework/unclaim`, `POST /homework/done`. Like every worker route except `GET /health`, they need the worker secret, which the hooks, the MCP server and the CLI send for you (see [CONFIGURATION.md](CONFIGURATION.md#worker-runtime)).
 - Full guide: [captain-memo.ispcq.com/homework.html](https://captain-memo.ispcq.com/homework.html).
 
@@ -244,6 +259,8 @@ export CAPTAIN_MEMO_SUMMARIZER_PROVIDER=agy
 Model names here are the **display names** `agy models` prints (`Gemini 3.5 Flash (Low)`), not
 slugs. A typo exits 1 and lists the valid ones, so it fails loudly rather than silently.
 
+Captain Memo runs agy with `AGY_CLI_DISABLE_AUTO_UPDATE=1` (also for the installer's agy check): agy replaces its own binary in the background, so a run could change under its caller.
+
 `agy` has no `--ephemeral` flag and no home override — every run persists a conversation
 (~364 KB). So captain-memo runs it under a private `$HOME` (`<DATA_DIR>/agy-home`) with your
 OAuth token symlinked in, and prunes its conversations after each call. Your real
@@ -315,13 +332,13 @@ export CAPTAIN_MEMO_SUMMARIZER_PROVIDER=anthropic
 bun run worker:start
 ```
 
-(The default provider is `claude-oauth`; `anthropic` has to be named. No other config needed.)
+(The default provider is `claude-oauth`; `anthropic` has to be named. No other config needed. `captain-memo install --anthropic-key <key>` writes the key for you.)
 
 ## New prerequisites
 
 | Variable | Default | Required for |
 |---|---|---|
-| `CAPTAIN_MEMO_SUMMARIZER_PROVIDER` | `claude-oauth` | One of `claude-oauth` / `codex` / `agy` / `anthropic` / `claude-code` / `openai-compatible`, **or a comma-separated ordered chain** like `claude-oauth,codex,agy` (first that can run wins; failover retires a dead one at runtime). |
+| `CAPTAIN_MEMO_SUMMARIZER_PROVIDER` | `claude-oauth` | One of `claude-oauth` / `codex` / `agy` / `anthropic` / `claude-code` / `openai-compatible`, or `none` (summarizer off: nothing is sent to a provider and session events are not kept), **or a comma-separated ordered chain** like `claude-oauth,codex,agy` (first that can run wins; failover retires a dead one at runtime). |
 | `ANTHROPIC_API_KEY` | — | Required when `provider=anthropic`. Ignored under other providers. |
 | `CAPTAIN_MEMO_OPENAI_ENDPOINT` | — | Required when `provider=openai-compatible`. Full URL to `/v1/chat/completions`. |
 | `CAPTAIN_MEMO_OPENAI_API_KEY` | — | Optional bearer token for `provider=openai-compatible`. Local servers (Ollama, LM Studio) typically don't need it. |
@@ -367,7 +384,7 @@ captain-memo install-hooks --project
 |---|---|---|
 | `UserPromptSubmit` | 1500 ms (`CAPTAIN_MEMO_HOOK_TIMEOUT_MS`); an `idea:` / `todo:` prompt waits up to 6 s for the homework write instead, whatever that setting says (less under Codex, Gemini and Kimi, whose hosts kill the hook at 5 s); with `CAPTAIN_MEMO_AUTO_UPDATE=1` in Claude Code, a prompt that finds an update check due starts it as a detached background process and does not wait for it on Linux and macOS (on Windows it still waits a few seconds) | No envelope; original prompt still passes through. A homework prompt tells the model it may not have been filed: check `todo_list()`, else `todo_add` it |
 | `SessionStart` | registered with a 60 s timeout; waits ≤15 s for a starting worker, ≤20 s for one that is updating or booting; with `CAPTAIN_MEMO_AUTO_UPDATE=1`, a due update check starts as a detached background process on Linux and macOS and the hook does not wait for it (on Windows it runs in the hook), and an update it applies is announced by the next session start | Prints a banner: the degraded one, or — when the worker left a transition breadcrumb — "updating (vX → vY)" with a note that memory resumes by itself, no restart needed. With the worker up but no usable summarizer, the Claude Code banner says `Summarizer DOWN` with the reason, and its queue line reads `stalled — summarizer down`. The working rules are sent either way |
-| `PreToolUse` | 1500 ms per worker call (`CAPTAIN_MEMO_PRE_TOOL_USE_TIMEOUT_MS`); Claude Code, Codex and Gemini (Gemini calls it `BeforeTool`) | Fails open: with no answer from the worker the tool call proceeds. With the worker up it refuses an edit or upload over another session's live claim, and an upload whose server copy is not yours, until the user types `override: <file>` (`CAPTAIN_MEMO_WORKBOARD_ENFORCE=0` makes both advisory) |
+| `PreToolUse` | 1500 ms per worker call (`CAPTAIN_MEMO_PRE_TOOL_USE_TIMEOUT_MS`); Claude Code, Codex and Gemini (Gemini calls it `BeforeTool`) | Fails open: with no answer from the worker the tool call proceeds. With the worker up it refuses an edit or upload over another session's live claim, and an upload whose server copy is not yours, until the user types `override: <file>` (`CAPTAIN_MEMO_WORKBOARD_ENFORCE=0` makes both advisory). Where no worker answers and none is installed, an upload check only warns, since an override could not be recorded. When the server copy cannot be read, the upload goes through with a reminder to fetch and diff it first |
 | `PostToolUse` | 1000 ms to enqueue (`CAPTAIN_MEMO_POST_TOOL_USE_TIMEOUT_MS`) | Event dropped |
 | `Stop` | 5 s drain | Queue persists for next session |
 | `PreCompact` | 5 s to enqueue (`CAPTAIN_MEMO_PRE_COMPACT_TIMEOUT_MS`), registered with a 10 s timeout | Pre-compaction event dropped; compaction proceeds |

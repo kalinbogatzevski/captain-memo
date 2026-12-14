@@ -346,8 +346,10 @@ Coming from 1.x: run `kimi` once first (it offers `kimi migrate`), then `connect
 config would not be carried over (kimi records it as a config conflict). Providers, models and MCP servers are unaffected: the
 migration merges them into the existing `config.toml` and `mcp.json`, and our `captain-memo` entry wins on a name clash.
 
-On 2.x a `UserPromptSubmit` hook's plain stdout is added to the user turn, so recall reaches the model there (1.x drops it). Not done
-yet: reading 2.x session files for capture, and the 1.x provider block (2.x needs an `api_key` or `api_key_env` per provider, so
+On 2.x a `UserPromptSubmit` hook's plain stdout is added to the user turn, so recall reaches the model there (1.x drops it). Its sessions are
+captured from `<home>/sessions/*/*/agents/main/wire.jsonl`; a host that captured 1.x and later gets 2.x does not
+summarize every 2.x session newer than the 1.x cutoff in one burst: the 2.x folder starts from "now" when it first appears. Not done
+yet: the 1.x provider block (2.x needs an `api_key` or `api_key_env` per provider, so
 pick its model inside kimi). Every shape above comes from kimi-code 2.2.0's source; nothing has been run against a real 2.x yet.
 
 ## VS Code (Copilot agent mode)

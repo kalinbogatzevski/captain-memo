@@ -263,7 +263,7 @@ A service that cannot load its model stays up instead of crash-looping: `/health
 
 | Setting | Default | Notes |
 |---|---|---|
-| `CAPTAIN_MEMO_SUMMARIZER_PROVIDER` | `claude-oauth` | Uses your existing Claude login, no API key. `none` turns the summarizer off (the installer's `skip`): nothing is sent to a summarizer provider and session events are not kept. |
+| `CAPTAIN_MEMO_SUMMARIZER_PROVIDER` | `claude-oauth` | Uses your existing Claude login, no API key. `none` turns the summarizer off (the installer's `skip`): nothing is sent to a summarizer provider and session events are not kept. A `worker.env` written by an installer older than 0.65.0 with "skip" has no summarizer line, which the worker reads as `claude-oauth` whenever a Claude login is present; the next `captain-memo install` writes `none` there. To keep summarizing with your Claude login, set `claude-oauth` and run `captain-memo restart`. |
 | `CAPTAIN_MEMO_SUMMARIZER_MODEL` | provider-dependent | `claude-haiku-4-5` for `claude-oauth` / `anthropic` / `openai-compatible`; the alias `haiku` for `claude-code` (the CLI resolves it to the current release); the `default` sentinel — send no model, let the account choose — for `codex` and `agy`. |
 | `CAPTAIN_MEMO_SUMMARIZER_FALLBACKS` | provider-dependent | Tried in order on `model_not_found`. `claude-haiku-4-5-20251001,claude-sonnet-5` for the API providers; `default` for the three agent CLIs — the floor under any model you pin, so a retired name never leaves the summarizer with nothing to call. |
 | `CAPTAIN_MEMO_SUMMARIZER_TIMEOUT_MS` | `60000` (`120000` for `codex` and `agy`) | Per-call limit for `claude-oauth`, `claude-code`, `codex` and `agy`. The `anthropic` and `openai-compatible` providers do not read it. |
@@ -405,7 +405,7 @@ having new work.
 | `CAPTAIN_MEMO_IVF_ENABLED` | ON | `0` switches it off. Any other value, including a typo, leaves it on. |
 | `CAPTAIN_MEMO_IVF_MIN_CORPUS` | `3000` | Below this the flat scan is used regardless — it is faster than the arithmetic to avoid it. |
 | `CAPTAIN_MEMO_IVF_TARGET_PER_CLUSTER` | `300` | Vectors per cluster; cluster count is corpus size divided by this. With `REGROW_RATIO` set, lowering it can make clusters count as oversized and start splits. |
-| `CAPTAIN_MEMO_IVF_PROBE_CLUSTERS` | `16` | Clusters read per query. Lower is faster and misses more — see the table; measure on your own corpus. |
+| `CAPTAIN_MEMO_IVF_PROBE_CLUSTERS` | `16` | Clusters read per query. Lower is faster and misses more — see the table; measure on your own corpus. A dense index (70% full or more) reads 24 by default, which is more recall and still costs less than 16 on a sparse index; setting this variable fixes both cases to your value. |
 | `CAPTAIN_MEMO_IVF_SWEEP_BATCH` | `64` | Vectors per slice. Measured optimum: past ~64 the vec0 partition rewrite goes superlinear (256 held the writer for 8.6 s), so a bigger batch is worse on **both** throughput and latency. |
 | `CAPTAIN_MEMO_IVF_BUILD_MS` | `2000` | Shortest gap between build slices. A slice slower than ~670 ms (many clusters, a busy machine) is followed by a gap of three slice-times instead, so the writer is busy at most 25% of the time: a 1.6 s slice at 931 clusters gets a 5.2 s gap. The earlier "~19% duty, 143k vectors in ~75 min" assumed a 376 ms slice and did not count the nearest-cluster ranking or the cluster rewrite. |
 | `CAPTAIN_MEMO_IVF_SWEEP_MS` | `60000` | Cadence once converged, when the only remaining work is rebalancing. |
