@@ -527,6 +527,7 @@ captain-memo observation flush   # force-drain the queue
 captain-memo config show         # effective config (secrets masked)
 captain-memo doctor              # component health probe
 captain-memo accounts pick       # which Claude account a new session should run under (exit 3 = none has room; needs extras/statusline set in each account)
+captain-memo usage tasks         # tokens and list-price cost per finished task (closed homework, landed commit), kind x size, before vs after --split (--since 14d, --units, --json)
 captain-memo vacuum              # compact the vector index and reclaim disk after deletions or a reindex (needs the worker stopped; --force stops and restarts it)
 captain-memo maintenance         # reclaim what nothing needs: spent queue rows, orphaned vectors, zero vectors to re-embed, memory documents that are not markdown, superseded plugin-cache trees (dry-run; --apply)
 captain-memo queue retry         # release observations dead-lettered while no summarizer worked, back to pending (dry-run; --apply, --limit N)

@@ -16,6 +16,7 @@ import { ADAPTERS } from './cross-ai.ts';
 import { uninstallCommand } from './commands/uninstall.ts';
 import { doctorCommand } from './commands/doctor.ts';
 import { accountsCommand } from './commands/accounts.ts';
+import { usageCommand } from './commands/usage-tasks.ts';
 import { queueCommand } from './commands/queue.ts';
 import { maintenanceCommand } from './commands/maintenance.ts';
 import { inspectClaudeMemCommand } from './commands/inspect-claude-mem.ts';
@@ -69,6 +70,7 @@ Commands:
   connect      Wire other AI tools to the shared worker: ${ADAPTERS.map((a) => a.id).join(', ')} (--list)
   uninstall    Clean removal of everything (--purge for data too)
   accounts     pick — the Claude account a new session should run under (most room until its weekly reset, from the usage figures the bundled status line writes; exit 3 = none)
+  usage        tasks — tokens and list-price cost per finished task (closed homework, landed commit), kind x size, before vs after --split (--since 14d, --units, --json)
   doctor       Health probe across embedder / worker / plugin
   restart      Restart the local worker (reload config / recover). --force to hard-stop
   install-hooks Register hooks manually (advanced — \`install\` does this for you)
@@ -207,6 +209,9 @@ export async function main(args: string[]): Promise<void> {
       break;
     case 'accounts':
       exit = accountsCommand(args.slice(1));
+      break;
+    case 'usage':
+      exit = await usageCommand(args.slice(1));
       break;
     case 'inspect-claude-mem':
       exit = await inspectClaudeMemCommand(args.slice(1));

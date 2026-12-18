@@ -44,6 +44,7 @@ captain-memo skill list --source codex  # filter by source AI (--json is availab
 captain-memo capability list            # installed plugin/extension capabilities
 captain-memo capability recommend "generate an image"
 captain-memo accounts pick              # which Claude account a new session should run under (needs extras/statusline set in each account; see Several Claude accounts)
+captain-memo usage tasks --split 2026-12-12T15:00   # tokens per finished task (a closed homework: claim to done; a landed commit: previous commit to this one), median and p75 list-price cost by kind x size, before vs after the split (default 7 days ago); --since 14d, --units lists each unit, --json. Read-only: transcripts of every Claude account, git, the worker's homework list
 ```
 
 With the threaded worker (`CAPTAIN_MEMO_WORKER_THREADED=1`, off by default), a `reindex`, `consolidate` or `promote` call that the worker stops waiting for is reported as unconfirmed and exits 2, not as failed: the work carries on, so do not retry it; check the status the message names. `remember` prints `Memory write UNCONFIRMED` for the same reason.
