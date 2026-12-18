@@ -968,6 +968,7 @@ export function defenderCheck(read: DefenderRead, targets: readonly string[]): C
     case 'missing': return { name, status: 'INFO', detail: `Defender scans every write in ${v.missing.join(', ')} (not on its exclusion list), which slows indexing and \`bun install\``, remedy };
     case 'unknown': return { name, status: 'INFO', detail: 'cannot tell whether Defender skips the data, bun and checkout folders: only an Administrator PowerShell can read its exclusion list', remedy };
     // Quiet about the failure, but the line stays: the read can fail for reasons that say nothing about whether Defender is the antivirus.
+    case 'inactive': return { name, status: 'INFO', detail: `Defender is not the active antivirus here (${v.mode}); nothing to exclude` };
     case 'unavailable': return { name, status: 'INFO', detail: `Defender exclusions not readable here (${v.why}); skipped`, remedy: `optional, if Microsoft Defender is your antivirus, in an Administrator PowerShell: ${defenderAddCommand(targets)}` };
   }
 }

@@ -103,6 +103,22 @@ test('verdict: an entry we cannot resolve (%VAR%, wildcard) means "cannot tell" 
   expect(defenderVerdict(admin('C:\\Users\\*\\.captain-memo', DATA, BUN, CLONE), TARGETS).kind).toBe('covered');
 });
 
+test('#1760: Defender not the active antivirus (Not running, Passive, EDR block) is "inactive"; Normal or no mode reads the list', () => {
+  const out = 'ADMIN=True\r\nMODE=Not running\r\n';
+  const r = parseDefenderOutput({ status: 0, stdout: out });
+  expect(r).toEqual({ ok: true, admin: true, entries: [], mode: 'Not running' });
+  expect(defenderVerdict(r, TARGETS)).toEqual({ kind: 'inactive', mode: 'Not running' });
+  expect(defenderVerdict({ ok: true, admin: true, entries: [], mode: 'Passive Mode' }, TARGETS).kind).toBe('inactive');
+  expect(defenderVerdict({ ok: true, admin: true, entries: [], mode: 'EDR Block Mode' }, TARGETS).kind).toBe('inactive');
+  expect(defenderVerdict({ ok: true, admin: true, entries: ['C:\\Windows'], mode: 'Normal' }, TARGETS).kind).toBe('missing');
+  expect(parseDefenderOutput({ status: 0, stdout: 'ADMIN=True\nMODE=\n' })).toEqual({ ok: true, admin: true, entries: [] });
+  const row = defenderCheck(r, TARGETS);
+  expect(row.status).toBe('INFO');
+  expect(row.detail).toContain('not the active antivirus');
+  expect(row.remedy).toBeUndefined();                                             // no Add-MpPreference advice on a Bitdefender box
+  expect(offerDefenderExclusions({ read: r, targets: TARGETS, nonInteractive: false, confirm: () => { throw new Error('asked'); }, apply: () => true })).toBe('skipped');
+});
+
 test('verdict: Defender missing or the cmdlet failing is "unavailable"', () => {
   expect(defenderVerdict({ ok: false, why: 'x' }, TARGETS)).toEqual({ kind: 'unavailable', why: 'x' });
 });

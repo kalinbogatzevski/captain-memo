@@ -1232,7 +1232,7 @@ export function offerDefenderExclusions(o: {
   read: DefenderRead; targets: string[]; nonInteractive: boolean; confirm: () => boolean; apply: (paths: string[]) => boolean;
 }): 'skipped' | 'declined' | 'applied' | 'advised' {
   const v = defenderVerdict(o.read, o.targets);
-  if (v.kind === 'covered') return 'skipped';
+  if (v.kind === 'covered' || v.kind === 'inactive') return 'skipped';   // inactive: another antivirus does the scanning (#1760)
   header('Windows Defender (optional)');
   const line = `    ${defenderAddCommand(o.targets)}`;
   if (o.nonInteractive) {

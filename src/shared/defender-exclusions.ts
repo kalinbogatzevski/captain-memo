@@ -16,13 +16,15 @@ import { homedir } from 'os';
 import { win32 } from 'path';
 
 /** What PowerShell said. `admin` = the reader was elevated (Get-MpPreference only shows the exclusions to an elevated shell). */
-export type DefenderRead = { ok: true; admin: boolean; entries: string[] } | { ok: false; why: string };
+/** `mode` = Get-MpComputerStatus AMRunningMode ('Normal', 'Passive Mode', 'EDR Block Mode', 'Not running'), absent when unreadable. */
+export type DefenderRead = { ok: true; admin: boolean; entries: string[]; mode?: string } | { ok: false; why: string };
 
 export type DefenderVerdict =
   | { kind: 'covered' }                                // every folder is on the list (or under a folder that is)
   | { kind: 'missing'; missing: string[] }             // the list was fully readable and these folders are not on it
   | { kind: 'unknown'; uncovered: string[] }           // cannot tell: the list is hidden from this shell, or has entries we cannot resolve
-  | { kind: 'unavailable'; why: string };              // no Defender, no PowerShell, the cmdlet failed or timed out
+  | { kind: 'unavailable'; why: string }               // no Defender, no PowerShell, the cmdlet failed or timed out
+  | { kind: 'inactive'; mode: string };                 // Defender is not the real-time antivirus here (another one is): nothing to exclude
 
 /** The folders Captain Memo writes into, in the order the advice names them: the data dir actually in use, bun's install root(s)
  *  and the checkout this code runs from. Bun's root is BUN_INSTALL, else ~/.bun (where `bun install` keeps its package cache), and
@@ -52,6 +54,9 @@ export function isCovered(target: string, entries: readonly string[]): boolean {
 
 export function defenderVerdict(read: DefenderRead, targets: readonly string[]): DefenderVerdict {
   if (!read.ok) return { kind: 'unavailable', why: read.why };
+  // Homework #1760: on DANTE-H (Bitdefender) AMRunningMode is 'Not running' and Get-MpPreference fails (HRESULT 0x800106ba).
+  // Passive and EDR block mode do no real-time scanning either, so an exclusion there buys nothing.
+  if (read.mode && !/^normal$/i.test(read.mode)) return { kind: 'inactive', mode: read.mode };
   const uncovered = targets.filter((t) => !isCovered(t, read.entries));
   if (uncovered.length === 0) return { kind: 'covered' };   // an entry that is there is proof whoever read it
   // An entry that is NOT there is proof only from an elevated reader that SAW a list: with the HideExclusionsFromLocalAdmins policy
@@ -88,10 +93,12 @@ export function parseDefenderOutput(r: { status: number | null; stdout?: string;
   const lines = (r.stdout ?? '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const admin = lines.find((l) => l.startsWith('ADMIN='));
   if (admin === undefined) return { ok: false, why: 'unexpected PowerShell output' };
+  const mode = lines.find((l) => l.startsWith('MODE='))?.slice(5).trim();
   return {
     ok: true,
     admin: admin.slice(6).trim().toLowerCase() === 'true',
     entries: lines.filter((l) => l.startsWith('PATH=')).map((l) => l.slice(5).trim()).filter(Boolean),
+    ...(mode ? { mode } : {}),
   };
 }
 
@@ -101,6 +108,8 @@ const READ_SCRIPT = [
   "$ErrorActionPreference='Stop'",
   'try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{}',   // a console-less child may refuse it: never let that take the read down
   "'ADMIN='+([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+  // Defender not the active antivirus: say so and stop, before Get-MpPreference (which then fails). An unreadable mode reads on as before.
+  "$m=''; try{$m=''+(Get-MpComputerStatus).AMRunningMode}catch{}; 'MODE='+$m; if($m -and $m -ne 'Normal'){exit 0}",
   "foreach($p in (Get-MpPreference).ExclusionPath){'PATH='+$p}",
 ].join('; ');
 
