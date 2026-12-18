@@ -132,3 +132,17 @@ test('TOML removers cut whole tables and only ours', () => {
   expect(kimi.text).toBe('x = 1\n\n[[permission.rules]]\ndecision = "deny"\npattern = "rm"\n');
   expect(removeMarkedBlock('a = 1\n', '# b', '# e')).toBeNull();
 });
+
+test('an edit goes through a temp file and a rename: no partial file, mode kept, no temp left, a symlinked config stays a symlink', () => {
+  const real = put('dotfiles/mcp.json', JSON.stringify({ mcpServers: { 'captain-memo': { command: 'x' }, mine: { command: 'y' } } }));
+  require('fs').chmodSync(real, 0o600);
+  mkdirSync(join(home, '.cursor'), { recursive: true });
+  require('fs').symlinkSync(real, join(home, '.cursor', 'mcp.json'));
+  const inode = statSync(real).ino;
+  unwireCrossAi({ home });
+  expect(JSON.parse(readFileSync(real, 'utf-8')).mcpServers).toEqual({ mine: { command: 'y' } });
+  expect(require('fs').lstatSync(join(home, '.cursor', 'mcp.json')).isSymbolicLink()).toBe(true);
+  expect(statSync(real).mode & 0o777).toBe(0o600);
+  expect(statSync(real).ino).not.toBe(inode);                       // renamed into place, not rewritten in place
+  expect(walk(home).filter((p) => p.includes('.tmp'))).toEqual([]);
+});

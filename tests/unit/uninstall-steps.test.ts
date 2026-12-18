@@ -1,7 +1,7 @@
 // uninstall's Windows teardown unregistered Scheduled Tasks without stopping the running worker (Unregister-ScheduledTask does
 // not end a running instance), and --purge removed ~/.captain-memo instead of the data dir the install actually uses.
 import { test, expect } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { stopAndRemoveTask, purgeData } from '../../src/cli/commands/uninstall.ts';
@@ -57,4 +57,30 @@ test('without --purge the kept-data line names the invoking user\'s dir, not the
   rmSync(fakeHome, { recursive: true, force: true });
   expect(out).toContain(join(invokerHome, '.captain-memo'));
   expect(out).not.toContain(fakeHome);
+});
+
+// Under sudo the unwire step edited the invoking user's dotfiles as root (a symlink in ~/.cursor, ~/.codex ... is then followed
+// by a root write). It runs as SUDO_USER, once: the unprivileged parent does it, the `sudo ... --system-only` child does not.
+import { unwirePlan, uninstallCommand } from '../../src/cli/commands/uninstall.ts';
+
+test('unwirePlan: root under sudo hands the unwire to SUDO_USER; the --system-only child skips it; anyone else does it in place', () => {
+  expect(unwirePlan(['--purge'], 0, 'kalin')).toBe('as-user');
+  expect(unwirePlan(['--system'], 0, 'kalin')).toBe('as-user');         // a typed --system is not the internal child marker
+  expect(unwirePlan(['--system-only'], 0, 'kalin')).toBe('skip');
+  expect(unwirePlan([], 1000, 'kalin')).toBe('here');
+  expect(unwirePlan([], 0, undefined)).toBe('here');                    // a real root login: its own home
+  expect(unwirePlan([], 0, 'root')).toBe('here');
+  expect(unwirePlan([], null, undefined)).toBe('here');                 // Windows: no uid
+});
+
+test('--unwire-only (what root spawns as SUDO_USER) edits the given home and nothing else, and refuses to run as root', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'cm-unwire-only-'));
+  try {
+    mkdirSync(join(home, '.cursor'), { recursive: true });
+    writeFileSync(join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'captain-memo': { command: 'x' }, mine: { command: 'y' } } }));
+    if (process.getuid?.() === 0) { expect(await uninstallCommand(['--unwire-only', `--unwire-home=${home}`])).toBe(1); return; }
+    expect(await uninstallCommand(['--unwire-only'])).toBe(1);   // no home given: nothing is guessed
+    expect(await uninstallCommand(['--unwire-only', `--unwire-home=${home}`])).toBe(0);
+    expect(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf-8')).mcpServers).toEqual({ mine: { command: 'y' } });
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

@@ -8,7 +8,7 @@
 // block) is left and reported, never guessed at.
 //
 // Pure removers (text in, text out) are exported for the tests; unwireCrossAi walks the same tools as ADAPTERS.
-import { existsSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import {
@@ -132,6 +132,19 @@ export function removeKimiPieces(toml: string): { text: string; removed: string[
 
 function read(path: string): string | null { return existsSync(path) ? readFileSync(path, 'utf-8') : null; }
 
+/** Replace the file's content through a temp file beside it and a rename: a crash or a full disk leaves the old file whole,
+ *  never a truncated config. The mode is kept (these files can hold keys). A symlinked config (dotfiles) is edited at its
+ *  target, the link stays. */
+function writeAtomic(path: string, text: string): void {
+  const target = realpathSync(path);
+  const tmp = `${target}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, text, { mode: statSync(target).mode & 0o777 });
+    chmodSync(tmp, statSync(target).mode & 0o777);   // writeFileSync's mode is cut by the umask
+    renameSync(tmp, target);
+  } catch (e) { try { unlinkSync(tmp); } catch { /* never written */ } throw e; }
+}
+
 /** Run `edit` on the file's text; it returns the new text (or null: nothing of ours) and what it removed. A throw (not JSON,
  *  unreadable) leaves the file untouched and lands in `left`. */
 function editFile(path: string, r: UnwireResult, edit: (text: string) => { text: string; removed: string[] } | null): void {
@@ -140,7 +153,7 @@ function editFile(path: string, r: UnwireResult, edit: (text: string) => { text:
   try {
     const out = edit(text);
     if (!out || out.removed.length === 0) return;
-    writeFileSync(path, out.text);
+    writeAtomic(path, out.text);
     for (const what of out.removed) r.removed.push(`${what} (${path})`);
   } catch (e) {
     r.left.push(`${path}: not changed (${(e as Error).message}); remove the ${NAME} entries by hand`);

@@ -117,16 +117,18 @@ function removeCliShim(): void {
   }
 }
 
+/** Run `cmd` as the user who invoked sudo (as root, files in their home would be written through any symlink they hold); as
+ *  the current user when this is not root under sudo. */
+function runAsUser(cmd: string, args: string[]) {
+  const sudoUser = process.env.SUDO_USER;
+  if (sudoUser && process.getuid && process.getuid() === 0) {
+    return spawnSync('sudo', ['-u', sudoUser, '-E', cmd, ...args], { stdio: 'inherit' });
+  }
+  return spawnSync(cmd, args, { stdio: 'inherit' });
+}
+
 function removePlugin(): void {
   header('Unregistering Claude Code plugin');
-
-  const runAsUser = (cmd: string, args: string[]) => {
-    const sudoUser = process.env.SUDO_USER;
-    if (sudoUser && process.getuid && process.getuid() === 0) {
-      return spawnSync('sudo', ['-u', sudoUser, '-E', cmd, ...args], { stdio: 'inherit' });
-    }
-    return spawnSync(cmd, args, { stdio: 'inherit' });
-  };
 
   // Capture exit codes so we don't lie with `ok(...)` if both calls fail.
   const r1 = runAsUser('claude', ['plugin', 'uninstall', 'captain-memo@captain-memo']);
@@ -177,21 +179,38 @@ export function purgeOrKeepData(purge: boolean): void {
   else info(`(your indexed data at ${dataDirToPurge()} is preserved; pass --purge to remove it too)`);
 }
 
-/** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config. */
-function unwireOtherTools(): void {
-  header('Unwiring other AI tools');
+/** Where the unwire runs. It edits files in the invoking user's home: as root under sudo it runs as SUDO_USER instead
+ *  (a symlink in ~/.cursor or ~/.codex would otherwise be followed by a root write); the `sudo ... --system-only` child that
+ *  removeSystemMode spawns skips it, because the unprivileged parent does it after the child returns. */
+export function unwirePlan(args: string[], uid: number | null, sudoUser: string | undefined): 'skip' | 'as-user' | 'here' {
+  if (args.includes('--system-only')) return 'skip';
+  return uid === 0 && !!sudoUser && sudoUser !== 'root' ? 'as-user' : 'here';
+}
+
+/** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config under `home`. */
+function unwireHome(home: string): void {
   let touched = false;
-  for (const r of unwireCrossAi({ home: realHome() })) {
+  for (const r of unwireCrossAi({ home })) {
     for (const what of r.removed) { ok(`${r.tool}: removed ${what}`); touched = true; }
     for (const what of r.left) { warn(`${r.tool}: left ${what}`); touched = true; }
   }
   if (!touched) info('no other AI tool has Captain Memo entries');
 }
 
+function unwireOtherTools(args: string[]): void {
+  const plan = unwirePlan(args, typeof process.getuid === 'function' ? process.getuid() : null, process.env.SUDO_USER);
+  if (plan === 'skip') return;
+  header('Unwiring other AI tools');
+  if (plan === 'here') { unwireHome(realHome()); return; }
+  // The home is passed, not re-derived: sudo sets SUDO_USER to root for the child's own environment.
+  const r = runAsUser(process.execPath, [...process.argv.slice(1), '--unwire-only', `--unwire-home=${realHome()}`]);
+  if (r.status !== 0) warn(`could not unwire the other AI tools as ${process.env.SUDO_USER}; run \`captain-memo uninstall\` once as that user (without sudo) to finish`);
+}
+
 // Windows removal — Scheduled Tasks instead of systemd, no sudo/userdel, NTFS
 // CLI shim instead of a symlink. Best-effort on every step so one failure
 // (e.g. a task already gone) never blocks the rest of the teardown.
-async function removeWindows(purge: boolean): Promise<void> {
+async function removeWindows(purge: boolean, args: string[]): Promise<void> {
   const sm = getServiceManager();
 
   header('Removing Captain Memo (Windows)');
@@ -244,7 +263,7 @@ async function removeWindows(purge: boolean): Promise<void> {
   }
 
   removePlugin();
-  unwireOtherTools();
+  unwireOtherTools(args);
 
   purgeOrKeepData(purge);
 
@@ -254,6 +273,13 @@ async function removeWindows(purge: boolean): Promise<void> {
 }
 
 export async function uninstallCommand(args: string[]): Promise<number> {
+  // Internal: what root spawns as SUDO_USER (unwireOtherTools). Never as root: that is the whole point of the child.
+  if (args.includes('--unwire-only')) {
+    const home = args.find((a) => a.startsWith('--unwire-home='))?.slice('--unwire-home='.length);
+    if (!home || (process.getuid && process.getuid() === 0)) { warn('--unwire-only needs --unwire-home=<dir> and an unprivileged user'); return 1; }
+    unwireHome(home);
+    return 0;
+  }
   const purge = args.includes('--purge');
   const userOnly = args.includes('--user');
   const systemOnly = args.includes('--system') || args.includes('--system-only');
@@ -271,7 +297,7 @@ With    --purge: also deletes ~/.captain-memo/ entirely.`);
   // Windows has no systemd/sudo/userdel — fork to the Scheduled-Task teardown.
   // The --user/--system distinction is Linux-only (Windows is always user-scope).
   if (isWindows) {
-    await removeWindows(purge);
+    await removeWindows(purge, args);
     return 0;
   }
 
@@ -285,7 +311,7 @@ With    --purge: also deletes ~/.captain-memo/ entirely.`);
 
   removeCliShim();
   removePlugin();
-  unwireOtherTools();
+  unwireOtherTools(args);
 
   purgeOrKeepData(purge);
 
