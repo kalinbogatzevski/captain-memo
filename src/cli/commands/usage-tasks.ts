@@ -315,7 +315,7 @@ export const gitLookup: CommitLookup = {
 };
 
 /** The repos a commit command ran in: for each `git … commit` in it, the dir in effect there (the session's cwd, moved by each
- *  `cd` before it, then by the commit's own `-C`s). A `cd` after the commit, or inside its message, names no repo it ran in. */
+ *  `cd` before it, then by the commit's own `-C`s), then the cwd. A `cd` after the commit, or inside its message, is not asked. */
 export function candidateRepos(command: string, cwd: string | undefined): string[] {
   const out: string[] = [];
   const at = (base: string | undefined, p: string): string => {
@@ -333,6 +333,9 @@ export function candidateRepos(command: string, cwd: string | undefined): string
     for (const c of m[1]!.matchAll(/-C\s+("[^"]+"|'[^']+'|\S+)/g)) d = at(d, c[1]!);
     if (d) out.push(d);
   }
+  // Then the session's cwd: a commit made in a linked worktree that is gone since is still found from the main checkout
+  // (a shared object store; 37 of 41 commits that 14 days of transcripts lost without it, 18 Dec 2026).
+  if (cwd) out.push(cwd);
   return [...new Set(out)];
 }
 

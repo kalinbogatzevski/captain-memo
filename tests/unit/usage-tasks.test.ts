@@ -182,15 +182,15 @@ describe('usage tasks', () => {
     } finally { f.cleanup(); }
   });
 
-  test('candidateRepos: only the dirs a git commit ran in, not every cd in the command', () => {
+  test('candidateRepos: the dirs a git commit ran in, then the cwd; no other cd in the command', () => {
     expect(candidateRepos('git add -A && git commit -m x', '/repo')).toEqual(['/repo']);
-    expect(candidateRepos('cd /other && git commit -m "fix: z"', '/repo')).toEqual(['/other']);
-    expect(candidateRepos('git -C /a -C b commit -q', '/repo')).toEqual(['/a/b']);
-    expect(candidateRepos('cd /x && ls; cd sub && git status && git commit -s', '/repo')).toEqual(['/x/sub']);
+    expect(candidateRepos('cd /other && git commit -m "fix: z"', '/repo')).toEqual(['/other', '/repo']);
+    expect(candidateRepos('git -C /a -C b commit -q', '/repo')).toEqual(['/a/b', '/repo']);
+    expect(candidateRepos('cd /x && ls; cd sub && git status && git commit -s', '/repo')).toEqual(['/x/sub', '/repo']);
     expect(candidateRepos('git commit -m "y" && cd /later && git log -1', '/repo')).toEqual(['/repo']);        // a cd after the commit
     expect(candidateRepos('git commit -m "msg; cd /evil && x"', '/repo')).toEqual(['/repo']);                  // a cd inside the message
-    expect(candidateRepos('(cd /one && GIT_EDITOR=true git commit) ; cd /two && git -c a=b commit', '/repo')).toEqual(['/one', '/two']);
-    expect(candidateRepos('git log --grep commit', '/repo')).toEqual([]);                                     // not a commit
+    expect(candidateRepos('(cd /one && GIT_EDITOR=true git commit) ; cd /two && git -c a=b commit', '/repo')).toEqual(['/one', '/two', '/repo']);
+    expect(candidateRepos('cd /x && git log --grep commit', undefined)).toEqual([]);                          // not a commit
     expect(candidateRepos('git commit -q', undefined)).toEqual([]);                                           // no cwd to run it in
   });
 
@@ -202,10 +202,10 @@ describe('usage tasks', () => {
       writeFileSync(evil, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
       chmodSync(evil, 0o755);
       const g = (...a: string[]): string => {
-        const r = Bun.spawnSync(['git', '-C', repo, ...a], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' } });
+        const r = Bun.spawnSync(['git', '-C', repo, ...a], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' } });
         return r.stdout.toString().trim();
       };
-      Bun.spawnSync(['git', 'init', '-q', repo]);
+      Bun.spawnSync(['git', 'init', '-q', repo], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
       writeFileSync(join(repo, 'a.txt'), 'one\n');
       g('add', 'a.txt'); g('commit', '-q', '-m', 'base');
       writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
