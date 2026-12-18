@@ -21,7 +21,7 @@ import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
 import { printMiniBanner } from '../banner.ts';
-import { isWindows, isMac, homeOf, invokingAccount, totalMemGb, diskFreeGb, whichBun as probeBun } from '../../shared/platform.ts';
+import { isWindows, isMac, homeOf, invokingAccount, actsForSudoUser, totalMemGb, diskFreeGb, whichBun as probeBun } from '../../shared/platform.ts';
 import { ensureExtensionCapableSqlite } from '../../shared/sqlite-extensions.ts';
 import { WORKER_ENV_PATH, CONFIG_DIR, LOGS_DIR, DATA_DIR, DEFAULT_WORKER_PORT, DEFAULT_CODEX_MODEL, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_CODE_MODEL, AGY_CHILD_ENV } from '../../shared/paths.ts';
 import { backupWorkerEnv, restoreWorkerEnvBackup } from '../../shared/worker-env.ts';
@@ -501,6 +501,14 @@ function ensureSudoFor(mode: InstallMode): void {
   warn('--system mode needs sudo. Re-running...');
   const r = spawnSync('sudo', ['-E', process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
   process.exit(r.status ?? 1);
+}
+
+/** --system as root without sudo (a root login, `su`, `su -m`) installs for root, so the worker unit runs as root. It took User=
+ *  from $USER before, which `su` keeps from the caller; not refused (root-only hosts always installed as root), but said. */
+export function rootServiceWarning(mode: InstallMode, uid: number | null, sudoUser: string | undefined): string | null {
+  return mode === 'system' && uid === 0 && !actsForSudoUser(uid, sudoUser)
+    ? 'running as root without sudo: the worker service will run as root, with its data in root\'s home. To run it as your user, run the install from that account (it re-runs itself with sudo).'
+    : null;
 }
 
 function realUserAndGroup(): { user: string; group: string; home: string } {
@@ -1563,6 +1571,7 @@ Both modes: re-running preserves existing config (flags/env override). To remove
   info(`summarizer:  ${cfg.summarizer} (model=${cfg.summarizerModel})`);
   info(`embedder:    ${cfg.embedder} ${cfg.embedder === 'local-sidecar' ? '' : `(${cfg.embedderEndpoint})`}`);
   info(`watch:       ${cfg.watchMemory || '(none)'}`);
+  { const w = rootServiceWarning(mode, process.getuid?.() ?? null, process.env.SUDO_USER); if (w) warn(w); }
 
   const pf = preflight({ wantLocalEmbedder: cfg.embedder === 'local-sidecar' });
   const pfOk = printPreflight(pf);

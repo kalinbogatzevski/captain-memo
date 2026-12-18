@@ -108,3 +108,41 @@ test('--unwire-only (what root spawns as SUDO_USER) edits the given home and not
     expect(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf-8')).mcpServers).toEqual({ mine: { command: 'y' } });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+// Review 2026-12-18: the user-mode paths were join(homedir(), ...) at import, and homedir() follows $HOME. Root with a foreign
+// $HOME (`su -m`) unlinked units and rm -rf'd ~/.captain-memo/embed in that home, through its owner's symlinks. And --purge
+// rm -rf'd an inherited CAPTAIN_MEMO_DATA_DIR as root. Only the refusal paths run here: the others spawn systemctl / rm.
+import { removeUserMode, purgeOrKeepData } from '../../src/cli/commands/uninstall.ts';
+import { symlinkSync } from 'fs';
+
+test('root does no user-mode removal in a home it does not own, even through a symlinked ~/.captain-memo', () => {
+  if (process.getuid?.() === 0) return;
+  const t = mkdtempSync(join(tmpdir(), 'cm-usermode-'));
+  try {
+    const home = join(t, 'home'), victim = join(t, 'victim');
+    mkdirSync(join(home, '.config/systemd/user'), { recursive: true });
+    mkdirSync(join(home, '.config/captain-memo'), { recursive: true });
+    writeFileSync(join(home, '.config/systemd/user/captain-memo-worker.service'), 'x');
+    writeFileSync(join(home, '.config/captain-memo/worker.env'), 'K=v');
+    mkdirSync(join(victim, 'embed'), { recursive: true }); writeFileSync(join(victim, 'embed', 'precious'), 'p');
+    symlinkSync(victim, join(home, '.captain-memo'));
+    removeUserMode(0, home);
+    expect(existsSync(join(victim, 'embed', 'precious'))).toBe(true);
+    expect(existsSync(join(home, '.config/systemd/user/captain-memo-worker.service'))).toBe(true);
+    expect(readFileSync(join(home, '.config/captain-memo/worker.env'), 'utf-8')).toBe('K=v');
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('--purge as root (no sudo) deletes only a data dir root owns, symlinks resolved; anyone else purges their own', () => {
+  if (process.getuid?.() === 0) return;
+  const t = mkdtempSync(join(tmpdir(), 'cm-purge-root-'));
+  try {
+    const mine = join(t, 'data'); mkdirSync(mine); writeFileSync(join(mine, 'meta.sqlite3'), 'x');
+    const link = join(t, 'link'); symlinkSync(mine, link);
+    purgeOrKeepData(true, 0, undefined, mine);
+    purgeOrKeepData(true, 0, undefined, link);
+    expect(existsSync(join(mine, 'meta.sqlite3'))).toBe(true);
+    purgeOrKeepData(true, process.getuid!(), undefined, mine);
+    expect(existsSync(mine)).toBe(false);
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});

@@ -69,6 +69,9 @@ export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () =
   }
 }
 
+/** Staged paths restoreBackup renames or copies into the live install: each must be a regular file when present. */
+const RESTORED_FILES = new Set(['data/meta.sqlite3', 'data/observations.db', 'data/vector-db/embeddings.db', 'config/config.json', 'config/worker.env']);
+
 const memberName = (p: string): string => p.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
 const safeMemberName = (n: string): boolean => n !== '' && !n.startsWith('/') && !/^[A-Za-z]:/.test(n) && !n.split(/[\\/]/).includes('..');
 
@@ -101,7 +104,9 @@ export function restoreNeed(members: ArchiveMember[], manifest: BackupManifest):
 /** What tar really extracted, checked against the listing restoreNeed vetted, before anything in the stage dir is read: every
  *  entry is a directory or a regular file (lstat, no symlink is followed), every file is a listed member with the listed size
  *  (the last of a repeated path wins, as in tar). Directories pass unlisted: tar creates a member's parents itself, and what
- *  they hold is checked here entry by entry. Catches any case where the header walk and the extracting tar read differently. */
+ *  they hold is checked here entry by entry, except at a path restoreBackup moves into place (a directory there, from a dir
+ *  member or a listed file below it, swapped the corpus out and then failed mid-restore). Catches any case where the header
+ *  walk and the extracting tar read differently. */
 export function verifyStaged(stageDir: string, members: ArchiveMember[]): void {
   const sizes = new Map<string, number>();
   for (const m of members) if (m.kind === 'file') sizes.set(memberName(m.path), m.size);
@@ -109,7 +114,10 @@ export function verifyStaged(stageDir: string, members: ArchiveMember[]): void {
     for (const name of readdirSync(dir)) {
       const r = rel ? `${rel}/${name}` : name;
       const st = lstatSync(join(dir, name));
-      if (st.isDirectory()) { walk(join(dir, name), r); continue; }
+      if (st.isDirectory()) {
+        if (RESTORED_FILES.has(r)) throw new RestoreError(`extracted ${r} is a directory, not the file the restore puts in place`);
+        walk(join(dir, name), r); continue;
+      }
       if (!st.isFile()) throw new RestoreError(`extracted ${r} is not a regular file`);
       if (!sizes.has(r)) throw new RestoreError(`extracted ${r}, which the archive listing does not hold`);
       if (sizes.get(r) !== st.size) throw new RestoreError(`extracted ${r} is ${st.size} bytes, the archive listing says ${sizes.get(r)}`);

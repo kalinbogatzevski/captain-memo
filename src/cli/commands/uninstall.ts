@@ -4,7 +4,7 @@
 // it finds. Does NOT delete ~/.captain-memo (your data) by default — pass
 // --purge for that.
 
-import { existsSync, unlinkSync, lstatSync, rmSync, readdirSync, statSync } from 'fs';
+import { existsSync, unlinkSync, lstatSync, rmSync, readdirSync, statSync, realpathSync } from 'fs';
 import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
@@ -19,10 +19,10 @@ import { markPluginRemoved } from '../plugin-cache-refresh.ts';
 const WORKER_UNIT = 'captain-memo-worker.service';
 const EMBED_UNIT = 'captain-memo-embed.service';
 
-// User-mode locations
-const USER_SYSTEMD_DIR = join(homedir(), '.config/systemd/user');
-const USER_ETC_FILE = join(homedir(), '.config/captain-memo/worker.env');
-const USER_EMBED_DIR = join(homedir(), '.captain-memo/embed');
+// User-mode locations, under the home this uninstall acts on (realHome, never $HOME: `su -m` keeps the caller's).
+const userSystemdDir = (home: string): string => join(home, '.config/systemd/user');
+const userEtcFile = (home: string): string => join(home, '.config/captain-memo/worker.env');
+const userEmbedDir = (home: string): string => join(home, '.captain-memo/embed');
 
 // System-mode locations
 const SYS_SYSTEMD_DIR = '/etc/systemd/system';
@@ -41,27 +41,33 @@ const realHome = (): string => invokingAccount().home;
 /** Per-user LaunchAgents (macOS). The uninstaller looked only for systemd units and
  *  therefore reported "No Captain Memo install detected. Nothing to do." on a Mac with a
  *  perfectly good LaunchAgent installed — reported 2026-07-28. */
-const LAUNCH_AGENTS_DIR = join(homedir(), 'Library/LaunchAgents');
+const launchAgentsDir = (home: string): string => join(home, 'Library/LaunchAgents');
 const LAUNCH_AGENTS = ['com.captainmemo.worker.plist', 'com.captainmemo.embed.plist'];
 
-function detectInstalls(): { user: boolean; system: boolean } {
+const currentUid = (): number | null => typeof process.getuid === 'function' ? process.getuid() : null;
+
+function detectInstalls(home: string = realHome()): { user: boolean; system: boolean } {
   return {
-    user: existsSync(join(USER_SYSTEMD_DIR, WORKER_UNIT)) ||
-          existsSync(join(USER_SYSTEMD_DIR, EMBED_UNIT)) ||
-          LAUNCH_AGENTS.some(a => existsSync(join(LAUNCH_AGENTS_DIR, a))) ||
-          existsSync(USER_EMBED_DIR),
+    user: existsSync(join(userSystemdDir(home), WORKER_UNIT)) ||
+          existsSync(join(userSystemdDir(home), EMBED_UNIT)) ||
+          LAUNCH_AGENTS.some(a => existsSync(join(launchAgentsDir(home), a))) ||
+          existsSync(userEmbedDir(home)),
     system: existsSync(join(SYS_SYSTEMD_DIR, WORKER_UNIT)) ||
             existsSync(join(SYS_SYSTEMD_DIR, EMBED_UNIT)) ||
             existsSync(SYS_EMBED_DIR),
   };
 }
 
-function removeUserMode(): void {
+/** Remove the user-mode units, plists and embedder under `home`. As root only in a home root owns: these are unlinks and an
+ *  rm -rf, and a symlink its owner planted (a symlinked ~/.captain-memo) would steer them outside it. */
+export function removeUserMode(uid: number | null = currentUid(), home: string = realHome()): void {
   header('Removing user-mode install');
+  const refusal = rootInForeignHome(uid, home, 'to remove its user-mode install');
+  if (refusal) { warn(refusal); return; }
   // macOS: bootout unloads the job (a plain file delete leaves it running until logout),
   // then the plist goes. Guarded on the file so a Linux box never shells out to launchctl.
   for (const agent of LAUNCH_AGENTS) {
-    const path = join(LAUNCH_AGENTS_DIR, agent);
+    const path = join(launchAgentsDir(home), agent);
     if (!existsSync(path)) continue;
     const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
     const label = agent.replace(/\.plist$/, '');
@@ -72,12 +78,13 @@ function removeUserMode(): void {
   for (const u of [WORKER_UNIT, EMBED_UNIT]) {
     spawnSync('systemctl', ['--user', 'stop', u], { stdio: 'ignore' });
     spawnSync('systemctl', ['--user', 'disable', u], { stdio: 'ignore' });
-    const path = join(USER_SYSTEMD_DIR, u);
+    const path = join(userSystemdDir(home), u);
     if (existsSync(path)) { unlinkSync(path); ok(`removed ${path}`); }
   }
   spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
-  { const bak = retireWorkerEnv(USER_ETC_FILE); if (bak) ok(`kept your settings at ${bak} (the next install picks them up; delete it for a clean slate)`); }
-  if (existsSync(USER_EMBED_DIR)) { rmSync(USER_EMBED_DIR, { recursive: true, force: true }); ok(`removed ${USER_EMBED_DIR}`); }
+  { const bak = retireWorkerEnv(userEtcFile(home)); if (bak) ok(`kept your settings at ${bak} (the next install picks them up; delete it for a clean slate)`); }
+  const embed = userEmbedDir(home);
+  if (existsSync(embed)) { rmSync(embed, { recursive: true, force: true }); ok(`removed ${embed}`); }
 }
 
 function removeSystemMode(): void {
@@ -171,10 +178,24 @@ export function purgeData(dir: string = DATA_DIR): void {
   catch { warn(`could not remove ${dir}`); }
 }
 
-/** The data step every platform ends with: --purge deletes the data dir, otherwise say where it was kept. */
-export function purgeOrKeepData(purge: boolean): void {
-  if (purge) purgeData(dataDirToPurge());
-  else info(`(your indexed data at ${dataDirToPurge()} is preserved; pass --purge to remove it too)`);
+/** The data step every platform ends with: --purge deletes the data dir, otherwise say where it was kept. As root the dir is
+ *  the sudo user's (deleted as that user) or may come from an inherited environment (`su`, `su -m` keep CAPTAIN_MEMO_DATA_DIR):
+ *  root deletes only a dir root owns, symlinks resolved. */
+export function purgeOrKeepData(purge: boolean, uid: number | null = currentUid(), sudoUser: string | undefined = process.env.SUDO_USER,
+  dir: string = dataDirToPurge()): void {
+  if (!purge) { info(`(your indexed data at ${dir} is preserved; pass --purge to remove it too)`); return; }
+  if (uid === 0 && existsSync(dir)) {
+    if (actsForSudoUser(uid, sudoUser)) {
+      header('Purging data');
+      const r = spawnSync('sudo', ['-u', sudoUser, 'rm', '-rf', '--', dir], { stdio: 'inherit' });
+      if (r.status === 0) ok(`removed ${dir}`); else warn(`could not remove ${dir} as ${sudoUser}`);
+      return;
+    }
+    const real = realpathSync(dir), refusal = rootInForeignHome(uid, real, 'to purge it');
+    if (refusal) { header('Purging data'); warn(refusal); return; }
+    dir = real;
+  }
+  purgeData(dir);
 }
 
 /** Where the unwire runs. It edits files in the invoking user's home: as root under sudo it runs as SUDO_USER instead
@@ -187,12 +208,12 @@ export function unwirePlan(args: string[], uid: number | null, sudoUser: string 
 
 /** Backstop for the 'here' plan: root edits only a home root owns. A home owned by anyone else (or unreadable) means the
  *  identity is not what it looks like, and its owner's symlinks would steer root's writes. Returns the refusal, or null. */
-export function rootInForeignHome(uid: number | null, home: string): string | null {
+export function rootInForeignHome(uid: number | null, home: string, why = 'to unwire the other AI tools'): string | null {
   if (uid !== 0) return null;
   let owner: number | null = null;
   try { owner = statSync(home).uid; } catch { /* missing: refused below */ }
   return owner === 0 ? null
-    : `refusing to edit ${home} as root: it is ${owner === null ? 'not readable' : `owned by uid ${owner}`}. Run \`captain-memo uninstall\` as that user (or via sudo) to unwire the other AI tools`;
+    : `refusing to edit ${home} as root: it is ${owner === null ? 'not readable' : `owned by uid ${owner}`}. Run \`captain-memo uninstall\` as that user (or via sudo) ${why}`;
 }
 
 /** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config under `home`. */
@@ -206,7 +227,7 @@ function unwireHome(home: string): void {
 }
 
 function unwireOtherTools(args: string[]): void {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const uid = currentUid();
   const plan = unwirePlan(args, uid, process.env.SUDO_USER);
   if (plan === 'skip') return;
   header('Unwiring other AI tools');

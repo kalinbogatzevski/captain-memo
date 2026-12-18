@@ -23,3 +23,15 @@ test("parseInstallOptions — summarizer 'none' (flag or env) is skip", () => {
   expect(parseInstallOptions(['--yes', '--summarizer', 'none'], noEnv).summarizer).toBe('skip');
   expect(parseInstallOptions(['--yes'], { CAPTAIN_MEMO_SUMMARIZER_PROVIDER: 'none' } as NodeJS.ProcessEnv).summarizer).toBe('skip');
 });
+
+// Review 2026-12-18: --system as root without sudo (`su`, `su -m`, a root login) used to take the worker's User= from $USER;
+// it now installs for root, so the worker runs as root. Not refused (root-only hosts always installed as root), but said.
+import { rootServiceWarning } from '../../src/cli/commands/install.ts';
+
+test('a system install as root without sudo warns that the worker runs as root; sudo, user mode and non-root do not', () => {
+  expect(rootServiceWarning('system', 0, undefined)).toMatch(/worker .*run as root/);
+  expect(rootServiceWarning('system', 0, 'root')).toMatch(/run as root/);
+  expect(rootServiceWarning('system', 0, 'kalin')).toBeNull();
+  expect(rootServiceWarning('user', 0, undefined)).toBeNull();
+  expect(rootServiceWarning('system', 1000, undefined)).toBeNull();
+});

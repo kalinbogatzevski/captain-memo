@@ -1,6 +1,6 @@
 // restoreBackup's free-space check must come from the archive's real member sizes, not the manifest an untrusted archive declares.
 import { test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { listArchiveMembers } from '../../src/services/backup/archive-list.ts';
@@ -171,4 +171,48 @@ test('verifyStaged refuses a symlink, an unlisted file and a size the listing do
   rmSync(join(stage, 'data', 'extra'));
   symlinkSync('/etc/passwd', join(stage, 'data', 'link'));
   expect(() => verifyStaged(stage, [...listed, { path: './data/link', size: 0, kind: 'file' }])).toThrow(/not a regular file/);
+});
+
+// Review 2026-12-18 (three gaps between the header walk and what tar / restoreBackup do with the extract).
+/** A ustar header block with a valid checksum. */
+const hdr = (name: string, size: number, flag: string, link = ''): Buffer => {
+  const h = Buffer.alloc(512); h.write(name, 0); h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+  h.write(size.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136); h.write(flag, 156); h.write(link, 157);
+  h.write('ustar\0', 257); h.write('00', 263); h.fill(0x20, 148, 156); let s = 0; for (const b of h) s += b;
+  h.write(s.toString(8).padStart(6, '0') + '\0 ', 148); return h;
+};
+const gzTar = (name: string, ...blocks: Buffer[]): string => {
+  const o = join(root, name); writeFileSync(o, Bun.gzipSync(new Uint8Array(Buffer.concat([...blocks, Buffer.alloc(1024)])))); return o;
+};
+
+test('a regular-file member whose name ends in "/" is not a file: GNU tar extracts it as a dir and reads its "data" as headers', async () => {
+  const hidden = Buffer.alloc(512); hdr('evil', 0, '2', '/tmp/target').copy(hidden);   // what GNU tar would read as the next header
+  for (const flag of ['0', '\0', '7']) {
+    const m = await listArchiveMembers(gzTar('slash.tar.gz', hdr('d/', 512, flag), hidden));
+    expect(m[0]).toMatchObject({ path: 'd/', kind: 'other' });
+    expect(() => restoreNeed(m, manifest([entry('d', 512)]) as never)).toThrow(/not a regular file/);
+  }
+});
+
+test('an L / K / x header declaring more than 1 MiB is refused at its header, not buffered', async () => {
+  for (const flag of ['L', 'K', 'x']) {
+    await expect(listArchiveMembers(gzTar('big.tar.gz', hdr('././@LongLink', 512 * 1024 * 1024, flag)))).rejects.toThrow(/header .*too large/);
+  }
+});
+
+test('a directory where restoreBackup moves or copies a file is refused before the live corpus is touched', async () => {
+  const data = join(root, 'data');
+  process.env.CAPTAIN_MEMO_DATA_DIR = data; process.env.CAPTAIN_MEMO_CONFIG_DIR = join(root, 'cfg');
+  const m = JSON.stringify(manifest([]));
+  for (const a of [
+    gzTar('dirs.tar.gz', hdr('manifest.json', m.length, '0'), Buffer.from(m.padEnd(512, '\0')),     // explicit dir members
+      hdr('data/meta.sqlite3/', 0, '5'), hdr('config/config.json/', 0, '5')),
+    await craft('implicit', { 'data/meta.sqlite3/x': 'abc' }, [{ path: 'data/meta.sqlite3/x', size: 3, sha256: 'x' }]),   // a listed file below it
+  ]) {
+    mkdirSync(data, { recursive: true }); writeFileSync(join(data, 'meta.sqlite3'), 'live');
+    await expect(restoreBackup(a, { force: true, startWorker: false })).rejects.toThrow(/is a directory/);
+    expect(readFileSync(join(data, 'meta.sqlite3'), 'utf-8')).toBe('live');
+    expect(readdirSync(data).filter((n) => n.startsWith('.pre-restore'))).toEqual([]);
+    rmSync(data, { recursive: true, force: true });
+  }
 });

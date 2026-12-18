@@ -8,6 +8,7 @@ import { createGunzip } from 'zlib';
 export interface ArchiveMember { path: string; size: number; kind: 'file' | 'dir' | 'other' }
 
 const BLOCK = 512;
+const MAX_META = 1024 * 1024;   // an L/K name or an x (pax) header: ours are a few hundred bytes
 const cstr = (b: Buffer): string => { const i = b.indexOf(0); return b.subarray(0, i < 0 ? b.length : i).toString('utf8'); };
 
 /** A numeric header field in octal text: optional leading spaces, the digits, then only spaces/NULs (an all-NUL field is 0).
@@ -106,13 +107,19 @@ export async function listArchiveMembers(archivePath: string): Promise<ArchiveMe
         const flag = String.fromCharCode(h[156]!);
         const size = headerSize(h.subarray(124, 136));
         const pad = (BLOCK - (size % BLOCK)) % BLOCK;
-        if (flag === 'L' || flag === 'K' || flag === 'x') { want = { kind: flag, left: size, chunks: [], pad }; continue; }
+        if (flag === 'L' || flag === 'K' || flag === 'x') {
+          // Buffered whole, so capped at the header: a 0.5 MB gzip declaring 512 MiB of pax took 1.1 GB RSS before paxFields threw.
+          if (size > MAX_META) throw new Error(`archive has a ${flag} header too large to be a name or pax record (${size} bytes)`);
+          want = { kind: flag, left: size, chunks: [], pad }; continue;
+        }
         if (flag === 'g') { members.push({ path: '(global pax header)', size: 0, kind: 'other' }); skip = size + pad; continue; }   // not made by this tool: the restore refuses it
         let name = cstr(h.subarray(0, 100));
         if (cstr(h.subarray(257, 262)) === 'ustar') { const prefix = cstr(h.subarray(345, 500)); if (prefix) name = prefix + '/' + name; }
         name = pax.path ?? longName ?? name;
         const real = pax.size ?? size;
-        const kind = flag === '5' ? 'dir' : (flag === '0' || flag === '\0' || flag === '7') ? 'file' : 'other';
+        // A regular-file flag on a name ending in '/' is a directory to GNU tar, which then reads the member's "data" as further
+        // headers (hidden symlinks, FIFOs, devices). Not a file this walk can vouch for: 'other', which the restore refuses.
+        const kind = flag === '5' ? 'dir' : (flag === '0' || flag === '\0' || flag === '7') && !name.endsWith('/') ? 'file' : 'other';
         members.push({ path: name, size: kind === 'file' ? real : 0, kind });
         longName = null; pax = {};
         skip = (flag === '1' || flag === '2' || flag === '5') ? 0 : real + (BLOCK - (real % BLOCK)) % BLOCK;   // links and directories carry no data
