@@ -216,3 +216,13 @@ test('a directory where restoreBackup moves or copies a file is refused before t
     rmSync(data, { recursive: true, force: true });
   }
 });
+
+// Review 2026-12-18 (2): tar ends a name at its first NUL, so "data/\0x" is the directory "data/" to it while the walk saw a file.
+test('a NUL in a pax path or linkpath, an archive member name or a manifest path is refused', async () => {
+  expect(() => paxFields(Buffer.from(rec('path=data/\0x')))).toThrow(/pax path with a NUL/);
+  expect(() => paxFields(Buffer.from(rec('linkpath=a\0b')))).toThrow(/pax linkpath with a NUL/);
+  const a = await craft('nul', { 'data/meta.sqlite3': 'abc' }, []);
+  const m = await listArchiveMembers(a);
+  expect(() => restoreNeed(m, manifest([entry('data/\0meta.sqlite3', 3)]) as never)).toThrow(/unsafe path/);
+  expect(() => restoreNeed([{ path: 'data/\0x', size: 0, kind: 'file' }], manifest([]) as never)).toThrow(/unsafe path/);
+});

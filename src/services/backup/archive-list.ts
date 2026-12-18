@@ -64,6 +64,8 @@ export function paxFields(data: Buffer): { path?: string; size?: number } {
     const eq = rec.indexOf(0x3d);
     if (eq < 0) throw new Error('archive has a pax record without "="');
     const key = rec.subarray(0, eq).toString('utf8'), val = rec.subarray(eq + 1).toString('utf8');
+    // tar ends a name at its first NUL: "a/\0x" is the directory "a/" to it, a file to listArchiveMembers' trailing-'/' check.
+    if ((key === 'path' || key === 'linkpath') && val.includes('\0')) throw new Error(`archive has a pax ${key} with a NUL byte`);
     if (key.startsWith('GNU.sparse.') || key === 'realsize' || key === 'linkpath') throw new Error(`archive uses a pax key (${key}) this check cannot size`);
     if (key === 'path') out.path = val;
     if (key === 'size') {

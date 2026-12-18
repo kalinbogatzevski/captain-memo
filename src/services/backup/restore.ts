@@ -73,7 +73,7 @@ export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () =
 const RESTORED_FILES = new Set(['data/meta.sqlite3', 'data/observations.db', 'data/vector-db/embeddings.db', 'config/config.json', 'config/worker.env']);
 
 const memberName = (p: string): string => p.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
-const safeMemberName = (n: string): boolean => n !== '' && !n.startsWith('/') && !/^[A-Za-z]:/.test(n) && !n.split(/[\\/]/).includes('..');
+const safeMemberName = (n: string): boolean => n !== '' && !n.includes('\0') && !n.startsWith('/') && !/^[A-Za-z]:/.test(n) && !n.split(/[\\/]/).includes('..');
 
 /** Bytes the restore will extract, from the archive's REAL member sizes. The manifest is part of the untrusted archive, so
  *  it is only checked against them: every file member must be one it lists (manifest.json aside), every declared size
