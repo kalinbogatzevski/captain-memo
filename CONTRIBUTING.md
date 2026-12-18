@@ -53,7 +53,7 @@ Open an issue first — even a one-line "would it be reasonable to add X?" is fi
 1. Fork the repo and branch from `master`.
 2. Make focused commits — small, reviewable units beat one huge change.
 3. Sign off every commit (`git commit -s`).
-4. Run `bun test` (or `bun test <pattern>` for a subset) and make sure everything passes.
+4. Run `bun run typecheck` and `bun run test:related` (only the tests your change can reach; `--why` shows the chain) and make sure both pass. When `test:related` prints ALL (a build or test-setup file changed), run the full `bun test`.
 5. If you touch the worker or hooks, restart the worker locally (`systemctl --user restart captain-memo-worker`) and verify a fresh `claude` session still works end-to-end.
 6. Open the PR against `master`. Describe what changed and why; link any related issue.
 
@@ -74,6 +74,7 @@ See the **Install** section in [README.md](README.md) for the full setup. For de
 git clone https://github.com/kalinbogatzevski/captain-memo
 cd captain-memo
 bun install
+bun run test:related                        # only the tests your change can reach
 bun test                                    # full test suite
 bun src/cli/index.ts doctor                 # check your local install
 ```

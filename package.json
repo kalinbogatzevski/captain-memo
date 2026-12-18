@@ -36,6 +36,7 @@
   },
   "scripts": {
     "test": "bun test --timeout 15000",
+    "test:related": "bun scripts/related-tests.ts --run",
     "test:unit": "bun test --timeout 15000 tests/unit/",
     "test:integration": "bun test --timeout 15000 tests/integration/",
     "test:hooks": "bun test --timeout 15000 tests/hooks/",
