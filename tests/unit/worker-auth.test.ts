@@ -92,6 +92,31 @@ test('gate: tokenless calls it refuses are reported per route (for doctor), apar
   expect(g.report()).toEqual({ mode: 'enforce', armed: true, tokenless: {}, refused: { 'GET /stats': { count: 2, last_at: 5_001 } } });
 });
 
+test('gate: tokenless calls to many distinct paths stay bounded: a capped route count, an "other" row, one log line each, a truncated key', () => {
+  for (const mode of ['warn', 'enforce'] as const) {
+    const lines: string[] = [];
+    const g = makeWorkerAuthGate({ token: 's3cret', mode, log: (l) => lines.push(l) });
+    for (let i = 0; i < 1000; i++) g.check(req('GET', `/x${i}`));
+    g.check(req('GET', '/' + 'a'.repeat(10_000)));
+    const r = g.report(); const rows = mode === 'enforce' ? r.refused : r.tokenless;
+    expect(Object.keys(rows).length).toBeLessThanOrEqual(65);
+    expect(rows['other']!.count).toBeGreaterThan(900);
+    expect(lines.length).toBeLessThanOrEqual(65);
+    expect(Object.keys(rows).every((k) => k.length <= 200)).toBe(true);
+  }
+});
+
+test('gate, warn mode: a tokenless call whose Host is not loopback (DNS rebinding) is refused; loopback Hosts and token-bearing calls pass', async () => {
+  const g = makeWorkerAuthGate({ token: 's3cret', mode: 'warn', log: () => {} });
+  const at = (host: string, token?: string) => new Request('http://127.0.0.1/stats', { headers: { host, ...(token ? { [WORKER_TOKEN_HEADER]: token } : {}) } });
+  const r = g.check(at('evil.example:39888'))!;
+  expect(r.status).toBe(403);
+  expect(((await r.json()) as { error: string }).error).toBe('worker_host_refused');
+  for (const h of ['localhost:39888', '127.0.0.1:39888', '[::1]:39888', 'LOCALHOST', '127.0.0.1']) expect(g.check(at(h))).toBeNull();
+  expect(g.check(at('evil.example:39888', 's3cret'))).toBeNull();
+  expect(g.check(req('GET', '/stats'))).toBeNull();
+});
+
 test('gate: /health is open; right token passes; wrong token is 401 in either mode', () => {
   for (const mode of ['warn', 'enforce'] as const) {
     const g = makeWorkerAuthGate({ token: 's3cret', mode, log: () => {} });

@@ -84,6 +84,15 @@ const isJson = (req: Request): boolean =>
   (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json';
 
 const LOG_EVERY_MS = 3_600_000;
+/** The route key is the caller's method and path: any local process (or a page's no-cors GET, which carries no
+ *  Origin) picks it. Past this many routes, new ones count under one `other` row, so a flood of distinct paths can
+ *  neither grow the maps without end nor write one log line per path; a key is cut to KEY_MAX characters. */
+const MAX_ROUTES = 64;
+/** Every local client calls http://localhost:<port> or 127.0.0.1 (an ssh -L tunnel keeps that Host too). A page on a
+ *  DNS-rebound name reaches the loopback port same-origin, so its GET carries no Origin and it can read the answer;
+ *  only its Host header gives it away. Matters for tokenless calls in warn mode only: enforce needs the token. */
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+const KEY_MAX = 200;
 
 export function makeWorkerAuthGate(o: {
   token: string | null; mode: WorkerAuthMode; tokenPath?: string;
@@ -98,6 +107,7 @@ export function makeWorkerAuthGate(o: {
   const refusedTokenless = new Map<string, Row>();
   /** Count a tokenless call under its route; true when its once-an-hour log line is due. */
   const bump = (m: Map<string, Row>, key: string): boolean => {
+    if (!m.has(key) && m.size >= MAX_ROUTES) key = 'other';
     const t = now();
     const row = m.get(key) ?? { count: 0, last_at: 0, logged_at: -Infinity };
     row.count++; row.last_at = t;
@@ -128,10 +138,14 @@ export function makeWorkerAuthGate(o: {
         if (got.length === expected.length && timingSafeEqual(got, expected)) return notJson(req);
         return refuse(401, 'worker_auth_failed', `wrong worker token. Callers read it from ${path}; it changes only when that file is deleted and the worker restarts, so restart this session or tool.`);
       }
-      const key = `${req.method} ${pathname}`;
+      const key = `${req.method} ${pathname}`.slice(0, KEY_MAX);
       if (o.mode === 'enforce' || alwaysEnforced(pathname)) {
         if (bump(refusedTokenless, key)) log(`[worker-auth] refused a tokenless ${key}. Its caller does not send the token from ${path}: restart the session or tool that makes it (run \`captain-memo doctor\`).`);
         return refuse(401, 'worker_auth_required', `this request carried no worker token (header ${WORKER_TOKEN_HEADER}, read from ${path}, owner-only). A session started before worker auth sends none: restart it. A machine that reaches this worker through a tunnel needs a copy of that file at the same path.`);
+      }
+      const host = req.headers.get('host');
+      if (host !== null && !LOOPBACK_HOST.test(host)) {
+        return refuse(403, 'worker_host_refused', `a tokenless call must name a loopback Host (localhost or 127.0.0.1), not ${host.slice(0, KEY_MAX)}`);
       }
       const bad = notJson(req);
       if (bad) return bad;
