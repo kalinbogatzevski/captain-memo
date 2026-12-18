@@ -22,6 +22,7 @@ plugin (`bun run build:plugin`).
 ```bash
 bun install
 bun test                       # full suite
+bun run test:related           # only the tests the change can reach (scripts/related-tests.ts; --why says why)
 bun test tests/unit/           # or: bun run test:unit
 bun test tests/integration/    # or: bun run test:integration
 bun test tests/hooks/          # or: bun run test:hooks
@@ -29,7 +30,9 @@ bun run typecheck              # tsc --noEmit
 bun src/cli/index.ts doctor    # health-check a local install
 ```
 
-Run `bun run typecheck` **and** `bun test` before proposing a change. Both must be clean.
+Run `bun run typecheck` **and** `bun run test:related` before proposing a change. Both must be clean. Run the full
+`bun test` when the script prints ALL (a build or test-setup file changed) and before a release that touches shared core
+(`bun scripts/related-tests.ts --release` prints ALL then).
 
 Handy during development:
 

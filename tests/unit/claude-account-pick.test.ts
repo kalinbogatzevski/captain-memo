@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { judgeAccount, pickClaudeAccount, autoClaudeAccount, accountPickOptions, claudeAccountsNote, pickFromHost, statusLineHint, statusLineScript, STATUS_LINE_URL, WEEK_S, type ClaudeAccountUsage } from '../../src/shared/claude-account-pick.ts';
 
 const now = 1_800_000_000, h = 3600;
-const O = { reserve: 15, margin: 5 };
+const O = { reserve: 15, margin: 5, releaseH: 0 };   // releaseH 0: the classic cases below keep the reserve to the reset
 const u = (week?: [number, number] | null, five?: [number, number] | null, age = 0): ClaudeAccountUsage =>
   ({ seven_day: week ? { used_pct: week[0], resets_at: now + week[1] } : null, five_hour: five ? { used_pct: five[0], resets_at: now + five[1] } : null, read_at: now - age });
 const j = (x: ClaudeAccountUsage | null, o = O) => judgeAccount(x, now, o);
@@ -25,12 +25,21 @@ test('judgeAccount: the pick_account.py rules', () => {
   const stale = j(u([82, h], null, 2 * h));
   expect(stale.state).toBe('full'); expect(stale.reason).toContain('figures 2h00m old (+5 margin)');
   expect(j(u([10, h], [87, h], h)).state).toBe('full');                  // the stale margin applies to the 5h skip
-  expect(j(u([82, h], null, h), { reserve: 15, margin: 0 }).state).toBe('room');
-  expect(j(u([90, h]), { reserve: 0, margin: 5 }).state).toBe('room');
+  expect(j(u([82, h], null, h), { reserve: 15, margin: 0, releaseH: 0 }).state).toBe('room');
+  expect(j(u([90, h]), { reserve: 0, margin: 5, releaseH: 0 }).state).toBe('room');
   expect(j(u(null, [10, h])).state).toBe('unknown');                     // null seven_day is unknown
   expect(j(null).state).toBe('unknown');                                 // no file / unreadable
   expect(judgeAccount(null, now, O, { account: '.claude-b', gap: 'missing' }).reason).toBe('unknown: no file at ~/.claude-b/rate-limits.json');
   expect(judgeAccount(null, now, O, { account: '.claude-b', gap: 'invalid' }).reason).toBe('unknown: ~/.claude-b/rate-limits.json is unreadable or holds no usage figures');
+});
+
+test('reserve release: inside releaseH of the weekly reset the owner reserve is free (it would expire unused)', () => {
+  const R = { reserve: 15, margin: 5, releaseH: 24 };
+  expect(j(u([90, 23 * h]), R).state).toBe('room');                      // 90% used, reset in 23h: the last 10 points are usable
+  expect(j(u([90, 23 * h]), R).reason).toContain('reserve released (reset within 24h)');
+  expect(j(u([90, 25 * h]), R).state).toBe('full');                      // 25h out: the reserve still holds
+  expect(j(u([100, 2 * h]), R).state).toBe('full');                      // nothing left is still nothing
+  expect(j(u([10, 2 * h], [95, h]), R).state).toBe('full');              // the 5h skip is untouched
 });
 
 test('pickClaudeAccount: score, tie to own, unknowns, none', () => {
@@ -59,7 +68,8 @@ test('autoClaudeAccount: only with two logged-in accounts, never on Windows; env
   expect(autoClaudeAccount(env, ['.claude', '.claude-b'], '.claude', now * 1000, 'win32')).toBeNull();
   expect(claudeAccountsNote(env, ['.claude', '.claude-b'], now * 1000, false, 'linux')).toContain('captain-memo accounts pick');
   expect(claudeAccountsNote(env, ['.claude'], now * 1000, false, 'linux')).toBe('');
-  expect(accountPickOptions({ CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT: '20', CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT: 'x' })).toEqual({ reserve: 20, margin: 5 });
+  expect(accountPickOptions({ CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT: '20', CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT: 'x' })).toEqual({ reserve: 20, margin: 5, releaseH: 24 });
+  expect(accountPickOptions({ CAPTAIN_MEMO_ACCOUNT_RESERVE_RELEASE_H: '0' }).releaseH).toBe(0);
 });
 
 test('the status-line hint: shown when an account has no figures, the note line only then', () => {

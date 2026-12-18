@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { CLAUDE_ACCOUNT_RE } from '../../shared/claude-accounts.ts';
 import { hostClaudeAccountEnv, pickFromHost } from '../../shared/claude-account-pick.ts';
 
-const USAGE = 'usage: captain-memo accounts pick   (env CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT=15, CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT=5)';
+const USAGE = 'usage: captain-memo accounts pick   (env CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT=15, CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT=5, CAPTAIN_MEMO_ACCOUNT_RESERVE_RELEASE_H=24)';
 
 export function accountsCommand(args: string[]): number {
   if (args[0] !== 'pick' || args.length > 1) { console.error(USAGE); return 2; }

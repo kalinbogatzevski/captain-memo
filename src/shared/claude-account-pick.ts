@@ -108,11 +108,13 @@ export const ACCOUNT_STALE_S = 30 * 60;
 /** A 5-hour window used above this is skipped: a new session there would stall within the hour. */
 export const FIVE_HOUR_SKIP_PCT = 90;
 
-export interface AccountPickOptions { reserve: number; margin: number }
-/** CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT (15: weekly share kept for the owner's own use), CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT (5). */
+export interface AccountPickOptions { reserve: number; margin: number; releaseH: number }
+/** CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT (15: weekly share kept for the owner's own use), CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT (5),
+ *  CAPTAIN_MEMO_ACCOUNT_RESERVE_RELEASE_H (24: inside this many hours of the weekly reset the reserve is free to use, since
+ *  whatever is left of it expires unused at the reset; Kalin, 12 Dec 2026, after a Codex week reset with 15% unspent). */
 export function accountPickOptions(env: Record<string, string | undefined>): AccountPickOptions {
   const num = (v: string | undefined, d: number): number => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) ? n : d; };
-  return { reserve: num(env.CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT, 15), margin: num(env.CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT, 5) };
+  return { reserve: num(env.CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT, 15), margin: num(env.CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT, 5), releaseH: num(env.CAPTAIN_MEMO_ACCOUNT_RESERVE_RELEASE_H, 24) };
 }
 
 export interface AccountJudgement { state: 'room' | 'full' | 'unknown'; score: number | null; reason: string }
@@ -140,9 +142,11 @@ export function judgeAccount(usage: ClaudeAccountUsage | null, nowS: number, o: 
   let reset = week.resets_at, used = week.used_pct + extra;
   if (reset <= nowS) { used = 0; reset += (Math.floor((nowS - reset) / WEEK_S) + 1) * WEEK_S; }
   const hours = (reset - nowS) / 3600;
-  const score = (100 - o.reserve - used) / Math.max(1, hours);
+  const released = hours <= o.releaseH;
+  const score = (100 - (released ? 0 : o.reserve) - used) / Math.max(1, hours);
   const state = score > 0 ? 'room' : 'full';
-  return { state, score, reason: `${state === 'room' ? 'room' : 'no room'}: week ${used}%, resets in ${hours.toFixed(1)}h, ${fiveTxt}, score ${score.toFixed(3)}${note}` };
+  const rel = released && o.reserve ? `, reserve released (reset within ${o.releaseH}h)` : '';
+  return { state, score, reason: `${state === 'room' ? 'room' : 'no room'}: week ${used}%, resets in ${hours.toFixed(1)}h, ${fiveTxt}, score ${score.toFixed(3)}${rel}${note}` };
 }
 
 /** hint: statusLineHint() when an account has no usage figures (set by pickFromHost). */
@@ -196,7 +200,7 @@ export function claudeAccountsNote(env: ClaudeAccountEnv, homeEntries: readonly 
   const blind = accounts.filter((a) => !claudeAccountUsage(env, a));
   return [
     `## Claude accounts on this machine: ${accounts.join(', ')}`,
-    '- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner) and its reasons; exit 3 = no account has room, start nothing and say so.',
+    '- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner until the last 24 h before that reset) and its reasons; exit 3 = no account has room, start nothing and say so.',
     '- Start it as `CLAUDE_CONFIG_DIR=<that dir> claude ...`, except ~/.claude: leave CLAUDE_CONFIG_DIR unset for that one.',
     ...(starts ? ['- `native_session_open` and homework jobs pick by themselves when you name no `claude_account`; a homework job waits while no account has room.'] : []),
     ...(blind.length ? [`- No usage figures for ${blind.join(', ')} (the pick calls that unknown): only the bundled status line writes them, set as the statusLine in that account's own settings.json; \`captain-memo accounts pick\` prints how.`] : []),

@@ -275,6 +275,13 @@ function n(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
+/** The model of a usage line as a byModel key: the string when it is in the wire alphabet (1-64 characters), else
+ *  'unknown' (an absent or non-string model, and Claude Code's '<synthetic>' stand-in for a locally generated message). */
+const MODEL_KEY_RE = /^[A-Za-z0-9._:\/@-]{1,64}$/;
+export function modelKey(m: unknown): string {
+  return typeof m === 'string' && MODEL_KEY_RE.test(m) ? m : 'unknown';
+}
+
 /** The only keys whose presence on a line lets digest() change anything. A line with none of them is not parsed, and not
  *  even decoded: they are most of a transcript's bytes (tool results, prompts, attachments). In a 189 MB sample of this
  *  host's transcripts (71 sessions, 156 transcripts) the lines that carry "usage" are 22.1% of the bytes.
