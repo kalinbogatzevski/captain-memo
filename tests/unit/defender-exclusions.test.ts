@@ -103,7 +103,7 @@ test('verdict: an entry we cannot resolve (%VAR%, wildcard) means "cannot tell" 
   expect(defenderVerdict(admin('C:\\Users\\*\\.captain-memo', DATA, BUN, CLONE), TARGETS).kind).toBe('covered');
 });
 
-test('#1760: Defender not the active antivirus (Not running, Passive, EDR block) is "inactive"; Normal or no mode reads the list', () => {
+test('Defender not the active antivirus (Not running, Passive, EDR block) is "inactive"; Normal or no mode reads the list', () => {
   const out = 'ADMIN=True\r\nMODE=Not running\r\n';
   const r = parseDefenderOutput({ status: 0, stdout: out });
   expect(r).toEqual({ ok: true, admin: true, entries: [], mode: 'Not running' });

@@ -54,7 +54,7 @@ export function isCovered(target: string, entries: readonly string[]): boolean {
 
 export function defenderVerdict(read: DefenderRead, targets: readonly string[]): DefenderVerdict {
   if (!read.ok) return { kind: 'unavailable', why: read.why };
-  // Homework #1760: on DANTE-H (Bitdefender) AMRunningMode is 'Not running' and Get-MpPreference fails (HRESULT 0x800106ba).
+  // With another antivirus active, AMRunningMode is 'Not running' and Get-MpPreference fails (HRESULT 0x800106ba).
   // Passive and EDR block mode do no real-time scanning either, so an exclusion there buys nothing.
   if (read.mode && !/^normal$/i.test(read.mode)) return { kind: 'inactive', mode: read.mode };
   const uncovered = targets.filter((t) => !isCovered(t, read.entries));
