@@ -150,21 +150,67 @@ test('--purge as root (no sudo) deletes only a data dir root owns, symlinks reso
 // Review 2026-12-18 (2): root without sudo still rm -rf'd an inherited CAPTAIN_MEMO_DATA_DIR naming any root-owned dir (/etc).
 // It now needs positive evidence of a data dir, and never takes '/', a passwd home, or a symlink as the final component.
 import { rootPurgeRefusal } from '../../src/cli/commands/uninstall.ts';
+import { lstatSync, chmodSync, chownSync, renameSync } from 'fs';
+
+const refusalOf = (v: ReturnType<typeof rootPurgeRefusal>): string => ('refusal' in v ? v.refusal : '');
+/** mkdir at 0755 whatever the umask (a 002 umask would make every dir group-writable, which the check refuses). */
+const mkdir755 = (p: string): void => { mkdirSync(p, { recursive: true }); chmodSync(p, 0o755); };
 
 test('rootPurgeRefusal: no symlink, no /, no home, no dir without meta.sqlite3/observations.db', () => {
-  const t = mkdtempSync(join(tmpdir(), 'cm-purge-evidence-'));
+  const t = mkdtempSync(join(tmpdir(), 'cm-purge-evidence-')), me = process.getuid?.() ?? 0;
   try {
-    const etc = join(t, 'etc'); mkdirSync(etc); writeFileSync(join(etc, 'passwd'), 'x');
-    const data = join(t, 'data'); mkdirSync(data); writeFileSync(join(data, 'observations.db'), 'x');
+    const etc = join(t, 'etc'); mkdir755(etc); writeFileSync(join(etc, 'passwd'), 'x');
+    const data = join(t, 'data'); mkdir755(data); writeFileSync(join(data, 'observations.db'), 'x');
     const link = join(t, 'link'); symlinkSync(data, link);
-    const home = join(t, 'home'); mkdirSync(home); writeFileSync(join(home, 'meta.sqlite3'), 'x');
-    expect(rootPurgeRefusal(etc, [])).toMatch(/no meta\.sqlite3 or observations\.db/);
-    expect(rootPurgeRefusal(link, [])).toMatch(/is a symlink/);
-    expect(rootPurgeRefusal('/', [])).toMatch(/it is \//);
-    expect(rootPurgeRefusal(home, [home])).toMatch(/home directory/);
-    expect(rootPurgeRefusal(join(t, 'gone'), [])).toMatch(/not readable/);
-    // Evidence present: only the ownership check is left, which a non-root owner fails and root passes.
-    if (process.getuid?.() === 0) expect(rootPurgeRefusal(data, [])).toBeNull();
-    else expect(rootPurgeRefusal(data, [])).toMatch(/owned by uid/);
+    const home = join(t, 'home'); mkdir755(home); writeFileSync(join(home, 'meta.sqlite3'), 'x');
+    expect(refusalOf(rootPurgeRefusal(etc, [], me))).toMatch(/no root-owned meta\.sqlite3 or observations\.db/);
+    expect(refusalOf(rootPurgeRefusal(link, [], me))).toMatch(/is a symlink/);
+    expect(refusalOf(rootPurgeRefusal('/', [], me))).toMatch(/it is \//);
+    expect(refusalOf(rootPurgeRefusal(home, [home], me))).toMatch(/home directory/);
+    expect(refusalOf(rootPurgeRefusal(join(t, 'gone'), [], me))).toMatch(/not readable/);
+    expect(rootPurgeRefusal(data, [], me)).toEqual({ real: data, id: { dev: lstatSync(data).dev, ino: lstatSync(data).ino } });
+    // Root accepts only root-owned paths: as a normal user the same dir is refused for its owner.
+    if (me !== 0) expect(refusalOf(rootPurgeRefusal(data, []))).toMatch(new RegExp(`owned by uid ${me}`));
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+// Coordinator review: the marker must be root's file (a symlinked or foreign-owned one is no evidence), and no part of the
+// path may be writable by others, or they could swap the dir between the check and the rm.
+test('rootPurgeRefusal: the marker must be a root-owned regular file; a group/world-writable dir or ancestor is refused', () => {
+  const t = mkdtempSync(join(tmpdir(), 'cm-purge-perms-')), me = process.getuid?.() ?? 0;
+  try {
+    const real = join(t, 'real.db'); writeFileSync(real, 'x');
+    const lnk = join(t, 'lnk'); mkdir755(lnk); symlinkSync(real, join(lnk, 'meta.sqlite3'));
+    expect(refusalOf(rootPurgeRefusal(lnk, [], me))).toMatch(/no root-owned meta/);
+    if (me === 0) {
+      const foreign = join(t, 'foreign'); mkdir755(foreign); writeFileSync(join(foreign, 'meta.sqlite3'), 'x');
+      chownSync(join(foreign, 'meta.sqlite3'), 65534, 65534);
+      expect(refusalOf(rootPurgeRefusal(foreign, []))).toMatch(/no root-owned meta/);
+    }
+    const up = join(t, 'up'), data = join(up, 'data');
+    mkdir755(up); mkdir755(data); writeFileSync(join(data, 'meta.sqlite3'), 'x');
+    chmodSync(data, 0o775);
+    expect(refusalOf(rootPurgeRefusal(data, [], me))).toMatch(/data is group- or world-writable/);
+    chmodSync(data, 0o755); chmodSync(up, 0o777);
+    expect(refusalOf(rootPurgeRefusal(data, [], me))).toMatch(/up is group- or world-writable/);
+    chmodSync(up, 0o755);
+    expect('real' in rootPurgeRefusal(data, [], me)).toBe(true);
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('purgeData with a vetted identity refuses a dir swapped after the check, and removes the one it vetted', () => {
+  const t = mkdtempSync(join(tmpdir(), 'cm-purge-swap-'));
+  try {
+    const dir = join(t, 'data'); mkdirSync(dir); writeFileSync(join(dir, 'meta.sqlite3'), 'x');
+    const id = { dev: lstatSync(dir).dev, ino: lstatSync(dir).ino };
+    renameSync(dir, join(t, 'old')); mkdirSync(dir); writeFileSync(join(dir, 'precious'), 'p');
+    purgeData(dir, id);
+    expect(existsSync(join(dir, 'precious'))).toBe(true);
+    rmSync(dir, { recursive: true }); symlinkSync(join(t, 'old'), dir);
+    purgeData(dir, id);                              // same inode behind a symlink: still refused, not followed
+    expect(existsSync(join(t, 'old', 'meta.sqlite3'))).toBe(true);
+    rmSync(dir); renameSync(join(t, 'old'), dir);
+    purgeData(dir, id);
+    expect(existsSync(dir)).toBe(false);
   } finally { rmSync(t, { recursive: true, force: true }); }
 });

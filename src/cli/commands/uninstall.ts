@@ -170,17 +170,22 @@ function dataDirToPurge(): string {
   return process.env.CAPTAIN_MEMO_DATA_DIR ? DATA_DIR : join(realHome(), '.captain-memo');
 }
 
-/** Delete the data dir (the --purge step of every platform). */
-export function purgeData(dir: string = DATA_DIR): void {
+/** Delete the data dir (the --purge step of every platform). `id` (root's path): the dev/ino rootPurgeRefusal vetted, re-checked
+ *  just before the delete so a swap of the final component after the check is refused, not followed. */
+export function purgeData(dir: string = DATA_DIR, id?: { dev: number; ino: number }): void {
   header('Purging data');
   if (!existsSync(dir)) { info(`nothing to remove: ${dir} does not exist`); return; }
+  if (id) {
+    const st = lstatSync(dir);
+    if (st.isSymbolicLink() || st.dev !== id.dev || st.ino !== id.ino) { warn(`refusing to purge ${dir}: it changed after it was checked`); return; }
+  }
   try { rmSync(dir, { recursive: true, force: true }); ok(`removed ${dir}`); }
   catch { warn(`could not remove ${dir}`); }
 }
 
 /** The data step every platform ends with: --purge deletes the data dir, otherwise say where it was kept. As root the dir is
  *  the sudo user's (deleted as that user) or may come from an inherited environment (`su`, `su -m` keep CAPTAIN_MEMO_DATA_DIR):
- *  root deletes only a dir root owns, symlinks resolved. */
+ *  root deletes only what rootPurgeRefusal vets, at the path and identity it resolved. */
 export function purgeOrKeepData(purge: boolean, uid: number | null = currentUid(), sudoUser: string | undefined = process.env.SUDO_USER,
   dir: string = dataDirToPurge()): void {
   if (!purge) { info(`(your indexed data at ${dir} is preserved; pass --purge to remove it too)`); return; }
@@ -191,27 +196,39 @@ export function purgeOrKeepData(purge: boolean, uid: number | null = currentUid(
       if (r.status === 0) ok(`removed ${dir}`); else warn(`could not remove ${dir} as ${sudoUser}`);
       return;
     }
-    const refusal = rootPurgeRefusal(dir);
-    if (refusal) { header('Purging data'); warn(refusal); return; }
-    dir = realpathSync(dir);
+    const v = rootPurgeRefusal(dir);
+    if ('refusal' in v) { header('Purging data'); warn(v.refusal); return; }
+    purgeData(v.real, v.id);
+    return;
   }
   purgeData(dir);
 }
 
 /** Root without sudo purges a dir named by an inherited CAPTAIN_MEMO_DATA_DIR (`su -m` keeps it): rm -rf only what is
- *  positively a Captain Memo data dir. Refused: a symlink as the final component (not followed), '/', any passwd home itself,
- *  a dir with neither meta.sqlite3 nor observations.db at its top, and a dir root does not own. Returns the refusal, or null. */
-export function rootPurgeRefusal(dir: string, homes: string[] = passwdHomes()): string | null {
-  const no = (why: string): string => `refusing to purge ${dir} as root: ${why}`;
+ *  positively a Captain Memo data dir, resolved once. Refused: a symlink as the final component (not followed), '/', any passwd
+ *  home, a dir without a root-owned meta.sqlite3 or observations.db at its top, and a dir any of whose path (itself and every
+ *  ancestor) is owned by another uid or group/world-writable (an ancestor that is root-owned and sticky, /tmp-style, aside).
+ *  `trusted` is the owner accepted besides root (root itself in use; a test passes its own uid). */
+export function rootPurgeRefusal(dir: string, homes: string[] = passwdHomes(), trusted = 0):
+  { real: string; id: { dev: number; ino: number } } | { refusal: string } {
+  const no = (why: string) => ({ refusal: `refusing to purge ${dir} as root: ${why}. Run \`captain-memo uninstall\` as the user who owns it (or via sudo) to purge it` });
   let st;
   try { st = lstatSync(dir); } catch { return no('it is not readable'); }
   if (st.isSymbolicLink()) return no('it is a symlink');
   const real = realpathSync(dir);
   if (real === '/') return no('it is /');
   if (homes.some((h) => { try { return realpathSync(h) === real; } catch { return false; } })) return no('it is a home directory');
-  const isFile = (f: string): boolean => { try { return lstatSync(join(real, f)).isFile(); } catch { return false; } };
-  if (!isFile('meta.sqlite3') && !isFile('observations.db')) return no('it holds no meta.sqlite3 or observations.db, so it is not a Captain Memo data dir');
-  return rootInForeignHome(0, real, 'to purge it');
+  const ownedOk = (uid: number): boolean => uid === 0 || uid === trusted;
+  for (let p = real; ; p = dirname(p)) {
+    const a = lstatSync(p);
+    if (!ownedOk(a.uid)) return no(`${p} is owned by uid ${a.uid}`);
+    if ((a.mode & 0o022) && !(p !== real && a.uid === 0 && (a.mode & 0o1000))) return no(`${p} is group- or world-writable`);
+    if (p === '/') break;
+  }
+  const marker = (f: string): boolean => { try { const m = lstatSync(join(real, f)); return m.isFile() && ownedOk(m.uid); } catch { return false; } };
+  if (!marker('meta.sqlite3') && !marker('observations.db')) return no('it holds no root-owned meta.sqlite3 or observations.db, so it is not a Captain Memo data dir');
+  const id = lstatSync(real);
+  return { real, id: { dev: id.dev, ino: id.ino } };
 }
 
 /** Where the unwire runs. It edits files in the invoking user's home: as root under sudo it runs as SUDO_USER instead
