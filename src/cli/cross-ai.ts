@@ -220,7 +220,7 @@ function mcpServerPath(mcpCommand: string[]): string {
 
 /** Bun's native YAML, feature-detected. Typed locally so this compiles against an @types/bun that
  *  predates `Bun.YAML` — and so an older Bun reads as "absent" instead of throwing. */
-const bunYaml = (globalThis as {
+export const bunYaml = (globalThis as {
   Bun?: { YAML?: { parse(src: string): unknown; stringify(value: unknown): string } };
 }).Bun?.YAML;
 
@@ -494,15 +494,16 @@ function tomlSkipValue(s: string, i: number): number {
 
 /** Table headers and key = value statements of a TOML text, in order. Strings, arrays and comments are skipped
  *  as units, so a `[[header]]` or `name = ...` line INSIDE a multi-line string or array is not mistaken for one. */
-function* tomlStatements(s: string): Generator<{ header: string; array: boolean } | { key: string; value: string }> {
+export function* tomlStatements(s: string): Generator<{ header: string; array: boolean; at: number } | { key: string; value: string }> {
   for (let i = 0; i < s.length;) {
     const c = s[i]!;
     if (c === '#') { while (i < s.length && s[i] !== '\n') i++; continue; }
     if (c === '[') {
       const array = s[i + 1] === '[';
+      const at = i;
       const from = (i += array ? 2 : 1);
       while (i < s.length && s[i] !== '\n' && s[i] !== ']') i = s[i] === '"' || s[i] === "'" ? tomlSkipString(s, i) : i + 1;
-      yield { header: s.slice(from, i).replace(/["'\s]/g, ''), array };
+      yield { header: s.slice(from, i).replace(/["'\s]/g, ''), array, at };
       while (i < s.length && s[i] !== '\n') i++;
       continue;
     }
@@ -520,7 +521,7 @@ function* tomlStatements(s: string): Generator<{ header: string; array: boolean 
 }
 
 /** The string a single-line TOML string value holds (basic strings decoded), else null. */
-function tomlString(value: string): string | null {
+export function tomlString(value: string): string | null {
   if (/^'[^']*'$/.test(value)) return value.slice(1, -1);
   if (!/^"(?:[^"\\\n]|\\.)*"$/.test(value)) return null;
   try { return JSON.parse(value) as string; } catch { return null; }   // TOML escapes JSON lacks (\e, \xHH) read as "unknown"
@@ -667,7 +668,7 @@ export function planVibeToolPermissions(toml: string): { text: string; added: st
 // only KEPT when it still RESOLVES to a [models.*] alias in the final file. A default left pointing at a model
 // the user has since `ollama rm`'d is dangling, and dangling == "LLM not set" == exactly the breakage this
 // function exists to prevent.
-const KIMI_BEGIN = '# >>> captain-memo (managed by `captain-memo connect kimi`) >>>';
+export const KIMI_BEGIN = '# >>> captain-memo (managed by `captain-memo connect kimi`) >>>';
 const KIMI_END = '# <<< captain-memo <<<';
 const KIMI_LOCAL_ENDPOINT = 'http://127.0.0.1:11434/v1';   // ponytail: loopback Ollama, the only verified provider
 // kimi-cli 1.48.0 compacts the conversation whenever its tokens + reserved_context_size (50,000 by default, its
@@ -1712,7 +1713,7 @@ const jetbrainsAdapter: ToolAdapter = {
  *  `~/Library/Application Support/<app>` on macOS), and `~/.config/<app>` (or
  *  `$XDG_CONFIG_HOME/<app>` when set) is the Linux member of that same three-OS triple. If
  *  you get access to a Linux box with the app installed, confirm this before trusting it. */
-function claudeDesktopConfigDir(home: string): string | null {
+export function claudeDesktopConfigDir(home: string): string | null {
   const candidates = [
     process.env.APPDATA ? join(process.env.APPDATA, 'Claude') : join(home, 'AppData', 'Roaming', 'Claude'),
     process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Claude') : join(home, 'AppData', 'Local', 'Claude'),

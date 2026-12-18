@@ -9,9 +9,10 @@ import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
 import { isWindows, homeOf } from '../../shared/platform.ts';
-import { WORKER_ENV_PATH, CONFIG_DIR, DATA_DIR } from '../../shared/paths.ts';
+import { WORKER_ENV_PATH, CONFIG_DIR, DATA_DIR, DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
 import { retireWorkerEnv } from '../../shared/worker-env.ts';
-import { getServiceManager } from '../../services/service-manager/index.ts';
+import { getServiceManager, type ServiceManager, type StopOptions } from '../../services/service-manager/index.ts';
+import { unwireCrossAi } from '../cross-ai-unwire.ts';
 import { getEmbedderInstaller } from '../../services/embedder-installer/index.ts';
 import { markPluginRemoved } from '../plugin-cache-refresh.ts';
 
@@ -116,16 +117,18 @@ function removeCliShim(): void {
   }
 }
 
+/** Run `cmd` as the user who invoked sudo (as root, files in their home would be written through any symlink they hold); as
+ *  the current user when this is not root under sudo. */
+function runAsUser(cmd: string, args: string[]) {
+  const sudoUser = process.env.SUDO_USER;
+  if (sudoUser && process.getuid && process.getuid() === 0) {
+    return spawnSync('sudo', ['-u', sudoUser, '-E', cmd, ...args], { stdio: 'inherit' });
+  }
+  return spawnSync(cmd, args, { stdio: 'inherit' });
+}
+
 function removePlugin(): void {
   header('Unregistering Claude Code plugin');
-
-  const runAsUser = (cmd: string, args: string[]) => {
-    const sudoUser = process.env.SUDO_USER;
-    if (sudoUser && process.getuid && process.getuid() === 0) {
-      return spawnSync('sudo', ['-u', sudoUser, '-E', cmd, ...args], { stdio: 'inherit' });
-    }
-    return spawnSync(cmd, args, { stdio: 'inherit' });
-  };
 
   // Capture exit codes so we don't lie with `ok(...)` if both calls fail.
   const r1 = runAsUser('claude', ['plugin', 'uninstall', 'captain-memo@captain-memo']);
@@ -148,22 +151,80 @@ function removePlugin(): void {
   }
 }
 
+/** Stop a Scheduled Task's process, then unregister the task. Unregistering alone leaves the running worker holding its port
+ *  and its SQLite files (Unregister-ScheduledTask does not end a running instance), so a reinstall or a purge ran against a live
+ *  process. A stop that fails (task not installed, not running) is fine: the removal below is idempotent. */
+export async function stopAndRemoveTask(sm: ServiceManager, name: string, stop?: StopOptions): Promise<void> {
+  try { await sm.stop(name, stop); } catch { /* not installed or not running */ }
+  await sm.remove(name);
+}
+
+/** The data dir to purge. DATA_DIR follows HOME, and under `sudo` HOME can be root's: with no CAPTAIN_MEMO_DATA_DIR set, the
+ *  invoking user's ~/.captain-memo (realHome) is where their data is. */
+function dataDirToPurge(): string {
+  return process.env.CAPTAIN_MEMO_DATA_DIR ? DATA_DIR : join(realHome(), '.captain-memo');
+}
+
+/** Delete the data dir (the --purge step of every platform). */
+export function purgeData(dir: string = DATA_DIR): void {
+  header('Purging data');
+  if (!existsSync(dir)) { info(`nothing to remove: ${dir} does not exist`); return; }
+  try { rmSync(dir, { recursive: true, force: true }); ok(`removed ${dir}`); }
+  catch { warn(`could not remove ${dir}`); }
+}
+
+/** The data step every platform ends with: --purge deletes the data dir, otherwise say where it was kept. */
+export function purgeOrKeepData(purge: boolean): void {
+  if (purge) purgeData(dataDirToPurge());
+  else info(`(your indexed data at ${dataDirToPurge()} is preserved; pass --purge to remove it too)`);
+}
+
+/** Where the unwire runs. It edits files in the invoking user's home: as root under sudo it runs as SUDO_USER instead
+ *  (a symlink in ~/.cursor or ~/.codex would otherwise be followed by a root write); the `sudo ... --system-only` child that
+ *  removeSystemMode spawns skips it, because the unprivileged parent does it after the child returns. */
+export function unwirePlan(args: string[], uid: number | null, sudoUser: string | undefined): 'skip' | 'as-user' | 'here' {
+  if (args.includes('--system-only')) return 'skip';
+  return uid === 0 && !!sudoUser && sudoUser !== 'root' ? 'as-user' : 'here';
+}
+
+/** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config under `home`. */
+function unwireHome(home: string): void {
+  let touched = false;
+  for (const r of unwireCrossAi({ home })) {
+    for (const what of r.removed) { ok(`${r.tool}: removed ${what}`); touched = true; }
+    for (const what of r.left) { warn(`${r.tool}: left ${what}`); touched = true; }
+  }
+  if (!touched) info('no other AI tool has Captain Memo entries');
+}
+
+function unwireOtherTools(args: string[]): void {
+  const plan = unwirePlan(args, typeof process.getuid === 'function' ? process.getuid() : null, process.env.SUDO_USER);
+  if (plan === 'skip') return;
+  header('Unwiring other AI tools');
+  if (plan === 'here') { unwireHome(realHome()); return; }
+  // The home is passed, not re-derived: sudo sets SUDO_USER to root for the child's own environment.
+  const r = runAsUser(process.execPath, [...process.argv.slice(1), '--unwire-only', `--unwire-home=${realHome()}`]);
+  if (r.status !== 0) warn(`could not unwire the other AI tools as ${process.env.SUDO_USER}; run \`captain-memo uninstall\` once as that user (without sudo) to finish`);
+}
+
 // Windows removal — Scheduled Tasks instead of systemd, no sudo/userdel, NTFS
 // CLI shim instead of a symlink. Best-effort on every step so one failure
 // (e.g. a task already gone) never blocks the rest of the teardown.
-async function removeWindows(purge: boolean): Promise<void> {
+async function removeWindows(purge: boolean, args: string[]): Promise<void> {
   const sm = getServiceManager();
 
   header('Removing Captain Memo (Windows)');
 
-  // Worker Scheduled Task. remove() unregisters; tolerate "already gone".
-  try { await sm.remove('captain-memo-worker'); ok('removed worker Scheduled Task'); }
-  catch { warn('could not remove worker Scheduled Task (may not exist)'); }
-
-  // Watchdog Scheduled Task (autonomous zombie recovery; installed alongside the
-  // worker since v0.2.15). Tolerate "already gone" on older installs.
-  try { await sm.remove('captain-memo-watchdog'); ok('removed watchdog Scheduled Task'); }
+  // Watchdog first (autonomous zombie recovery; installed alongside the worker since v0.2.15): while it lives it relaunches the
+  // worker every few minutes, so it must be gone before the worker is stopped. Tolerate "already gone" on older installs.
+  try { await stopAndRemoveTask(sm, 'captain-memo-watchdog'); ok('removed watchdog Scheduled Task'); }
   catch { warn('could not remove watchdog Scheduled Task (may not exist)'); }
+
+  // Worker Scheduled Task: stop it for real (graceful /shutdown, then the port owner is killed) BEFORE unregistering, as the
+  // Linux/macOS paths stop their units. remove() alone left the worker running with its database files open.
+  const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
+  try { await stopAndRemoveTask(sm, 'captain-memo-worker', { graceful: true, force: true, port }); ok('removed worker Scheduled Task'); }
+  catch { warn('could not remove worker Scheduled Task (may not exist)'); }
 
   // Embedder (local-sidecar only). Present if its task is registered or the
   // install dir survives. ServiceManager owns the task; EmbedderInstaller.remove
@@ -173,7 +234,7 @@ async function removeWindows(purge: boolean): Promise<void> {
   try { embedTaskPresent = (await sm.status('captain-memo-embed')) !== 'not-installed'; }
   catch { /* treat as absent */ }
   if (embedTaskPresent || existsSync(embedDir)) {
-    try { await sm.remove('captain-memo-embed'); ok('removed embed Scheduled Task'); }
+    try { await stopAndRemoveTask(sm, 'captain-memo-embed'); ok('removed embed Scheduled Task'); }
     catch { warn('could not remove embed Scheduled Task (may not exist)'); }
     if (existsSync(embedDir)) {
       try { await getEmbedderInstaller().remove(embedDir); ok(`removed ${embedDir}`); }
@@ -202,16 +263,9 @@ async function removeWindows(purge: boolean): Promise<void> {
   }
 
   removePlugin();
+  unwireOtherTools(args);
 
-  if (purge) {
-    header('Purging data');
-    if (existsSync(DATA_DIR)) {
-      try { rmSync(DATA_DIR, { recursive: true, force: true }); ok(`removed ${DATA_DIR}`); }
-      catch { warn(`could not remove ${DATA_DIR}`); }
-    }
-  } else {
-    info(`(your indexed data at ${DATA_DIR} is preserved; pass --purge to remove it too)`);
-  }
+  purgeOrKeepData(purge);
 
   console.log();
   ok('Captain Memo uninstalled.');
@@ -219,6 +273,13 @@ async function removeWindows(purge: boolean): Promise<void> {
 }
 
 export async function uninstallCommand(args: string[]): Promise<number> {
+  // Internal: what root spawns as SUDO_USER (unwireOtherTools). Never as root: that is the whole point of the child.
+  if (args.includes('--unwire-only')) {
+    const home = args.find((a) => a.startsWith('--unwire-home='))?.slice('--unwire-home='.length);
+    if (!home || (process.getuid && process.getuid() === 0)) { warn('--unwire-only needs --unwire-home=<dir> and an unprivileged user'); return 1; }
+    unwireHome(home);
+    return 0;
+  }
   const purge = args.includes('--purge');
   const userOnly = args.includes('--user');
   const systemOnly = args.includes('--system') || args.includes('--system-only');
@@ -236,32 +297,23 @@ With    --purge: also deletes ~/.captain-memo/ entirely.`);
   // Windows has no systemd/sudo/userdel — fork to the Scheduled-Task teardown.
   // The --user/--system distinction is Linux-only (Windows is always user-scope).
   if (isWindows) {
-    await removeWindows(purge);
+    await removeWindows(purge, args);
     return 0;
   }
 
   const found = detectInstalls();
-  if (!found.user && !found.system) {
-    info('No Captain Memo install detected. Nothing to do.');
-    return 0;
-  }
+  // No service file is no reason to stop: the shim, the plugin, the other tools' entries and --purge's data dir are separate
+  // things a half-removed install can still have (this returned "Nothing to do" and left --purge undone).
+  if (!found.user && !found.system) info('No service files found; checking the CLI shim, plugin, other AI tools and data anyway.');
 
   if (found.user && !systemOnly) removeUserMode();
   if (found.system && !userOnly) removeSystemMode();
 
   removeCliShim();
   removePlugin();
+  unwireOtherTools(args);
 
-  if (purge) {
-    header('Purging data');
-    const dataDir = join(realHome(), '.captain-memo');
-    if (existsSync(dataDir)) {
-      rmSync(dataDir, { recursive: true, force: true });
-      ok(`removed ${dataDir}`);
-    }
-  } else {
-    info(`(your indexed data at ~/.captain-memo/ is preserved; pass --purge to remove it too)`);
-  }
+  purgeOrKeepData(purge);
 
   console.log();
   ok('Captain Memo uninstalled.');

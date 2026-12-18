@@ -1,7 +1,6 @@
 // src/services/backup/restore.ts
 import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, copyFileSync, statSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { tmpdir } from 'os';
 import {
   extractArchive, readManifestFromArchive, readVecDimension, countRows, backupStamp,
 } from './snapshot.ts';
@@ -10,6 +9,9 @@ import { resolveDataDir, resolveConfigDir } from './create.ts';
 import { getServiceManager } from '../service-manager/index.ts';
 import { workerPost, workerGetOptional, WorkerCallError } from '../../cli/client.ts';
 import { DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
+import { acquireVacuumLock, releaseVacuumLock, VACUUM_PAUSED_LINE } from '../../shared/vacuum-lock.ts';
+import { roomShortfall } from './space.ts';
+import { listArchiveMembers, type ArchiveMember } from './archive-list.ts';
 
 const WORKER_SERVICE = 'captain-memo-worker';
 
@@ -44,16 +46,74 @@ async function targetEmbedder(dataDir: string): Promise<EmbedderIdentity> {
   return { model, dimension };
 }
 
+/** Does anything still hold `port`? Any HTTP answer counts, a 503 too, and so does a connection that is accepted but never
+ *  answered (an orphaned socket holder); only a refused connection means the port is free. */
+async function portAnswers(port: number): Promise<boolean> {
+  try { await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3_000) }); return true; }
+  catch (e) { return (e as Error).name === 'TimeoutError'; }
+}
+
+/** Stop the worker before its files are swapped, then make sure it is really gone: `stop` returning is not proof (Windows
+ *  Stop-ScheduledTask does not reliably end a detached worker, see StopOptions.force), so the port is probed after EVERY stop
+ *  attempt, a few seconds' grace for a worker still draining. A stop that threw is fine when nothing answers (unit absent,
+ *  already down). Anything still answering means swapping databases under it would corrupt them: refuse. */
+export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () => Promise<boolean>, port: number, settleMs = 500): Promise<void> {
+  let failed: unknown = null;
+  try { await stop(); } catch (e) { failed = e; }
+  for (let i = 0; await answers(); i++) {
+    if (i >= 6) {
+      throw new RestoreError(`could not stop the worker (${failed ? (failed as Error).message : 'it was asked to stop'}) and :${port} still answers; refusing to replace its databases under it. `
+        + 'Stop it (captain-memo stop, or systemctl --user stop captain-memo-worker), then re-run the restore.');
+    }
+    await new Promise((r) => setTimeout(r, settleMs));
+  }
+}
+
+const memberName = (p: string): string => p.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+const safeMemberName = (n: string): boolean => n !== '' && !n.startsWith('/') && !/^[A-Za-z]:/.test(n) && !n.split(/[\\/]/).includes('..');
+
+/** Bytes the restore will extract, from the archive's REAL member sizes. The manifest is part of the untrusted archive, so
+ *  it is only checked against them: every file member must be one it lists (manifest.json aside), every declared size
+ *  must be a non-negative safe integer and equal the member's real size, and no path may leave the stage dir. */
+export function restoreNeed(members: ArchiveMember[], manifest: BackupManifest): number {
+  const declared = new Map<string, number>();
+  for (const f of manifest.files) {
+    const n = typeof f?.path === 'string' ? memberName(f.path) : '';
+    if (!safeMemberName(n)) throw new RestoreError(`manifest lists an unsafe path: ${String((f as { path?: unknown })?.path)}`);
+    if (typeof f.size !== 'number' || !Number.isSafeInteger(f.size) || f.size < 0) throw new RestoreError(`manifest size for ${n} is not a non-negative integer`);
+    declared.set(n, f.size);
+  }
+  let need = 0;
+  for (const m of members) {
+    const n = memberName(m.path);
+    if (m.kind === 'dir') continue;
+    if (m.kind === 'other') throw new RestoreError(`archive member ${n} is not a regular file`);
+    if (!safeMemberName(n)) throw new RestoreError(`archive member has an unsafe path: ${m.path}`);
+    if (n !== 'manifest.json') {
+      if (!declared.has(n)) throw new RestoreError(`archive member not listed in its manifest: ${n}`);
+      if (declared.get(n) !== m.size) throw new RestoreError(`manifest size for ${n} is ${declared.get(n)} but the archive holds ${m.size} bytes`);
+    }
+    need += m.size;
+  }
+  return need;
+}
+
 export async function restoreBackup(archivePath: string, opts: RestoreOptions = {}): Promise<RestoreResult> {
   const startWorker = opts.startWorker ?? true;
   const dataDir = resolveDataDir();
   const configDir = resolveConfigDir();
 
   // ── Phase A: validate everything BEFORE touching the target ──
-  const tmp = mkdtempSync(join(tmpdir(), 'cm-restore-stage-'));
+  // Staged under the data dir, not os.tmpdir(): the corpus fits there by definition (it is what is being replaced), a /tmp
+  // tmpfs need not hold it, and Phase B can then rename the databases into place instead of copying them across file systems.
+  mkdirSync(dataDir, { recursive: true });
+  const lockPath = join(dataDir, '.vacuum.lock');
+  const manifest = await readManifestFromArchive(archivePath);   // throws on a non-archive
+  const short = roomShortfall(dataDir, restoreNeed(await listArchiveMembers(archivePath), manifest));
+  if (short) throw new RestoreError(short);
+  const tmp = mkdtempSync(join(dataDir, '.cm-restore-stage-'));
   try {
-    await extractArchive(archivePath, tmp);                     // throws on a non-archive
-    const manifest = await readManifestFromArchive(archivePath);
+    await extractArchive(archivePath, tmp);
     for (const f of manifest.files) {
       const abs = join(tmp, f.path);
       if (!existsSync(abs)) throw new RestoreError(`archive missing listed file: ${f.path}`);
@@ -72,10 +132,15 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
     }
 
     // ── Phase B: mutate the target (worker down) ──
+    // The vacuum lock is held for the whole swap: the self-heal / auto-update paths skip a start while it is live, and a worker
+    // that does start waits for it before opening a database (shared/vacuum-lock.ts). Without it a restart between the stop
+    // and the last rename opened half-swapped files. Released before Phase C, which starts the worker itself.
+    const lock = acquireVacuumLock(lockPath);
+    if (!lock.ok) throw new RestoreError(`${VACUUM_PAUSED_LINE} (pid ${lock.holder.pid} since ${lock.holder.started_at}): wait for it to finish, then re-run the restore.`);
     const sm = getServiceManager();
-    if (startWorker) { try { await sm.stop(WORKER_SERVICE, { graceful: true, port: DEFAULT_WORKER_PORT }); } catch { /* may be down */ } }
+    const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
+    if (startWorker) await stopWorkerForSwap(() => sm.stop(WORKER_SERVICE, { graceful: true, force: true, port }), () => portAnswers(port), port);
 
-    mkdirSync(dataDir, { recursive: true });
     mkdirSync(configDir, { recursive: true });
 
     // Move current durable files aside (recoverable rollback).
@@ -131,6 +196,8 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
       vectorsRebuilt = true;
     }
 
+    releaseVacuumLock(lockPath);   // the swap is done: the worker may open the databases now
+
     // ── Phase C: bring the worker back; rebuild vectors if needed ──
     if (startWorker) {
       await sm.start(WORKER_SERVICE);
@@ -152,6 +219,7 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
       },
     };
   } finally {
+    releaseVacuumLock(lockPath);   // a throw mid-swap (no-op after the release above, or when another process holds it)
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best-effort */ }
   }
 }

@@ -1,7 +1,7 @@
 // src/services/backup/create.ts
 import { existsSync, mkdtempSync, mkdirSync, copyFileSync, rmSync, renameSync, chmodSync, statSync } from 'fs';
-import { join } from 'path';
-import { tmpdir, homedir } from 'os';
+import { join, dirname } from 'path';
+import { homedir } from 'os';
 import {
   durableTargets, hotSnapshot, readVecDimension, readVecCount, createArchive, countRows, backupStamp,
 } from './snapshot.ts';
@@ -11,6 +11,7 @@ import {
 } from './manifest.ts';
 import { workerGetOptional } from '../../cli/client.ts';
 import { DEFAULT_VOYAGE_ENDPOINT } from '../../shared/paths.ts';
+import { roomShortfall, snapshotNeed } from './space.ts';
 
 export interface CreateBackupOptions { outPath?: string; includeVectors?: boolean }
 export interface CreateBackupResult {
@@ -58,7 +59,13 @@ export async function createBackup(opts: CreateBackupOptions = {}): Promise<Crea
   const outPath = opts.outPath ?? join(process.cwd(), `captain-memo-backup-${backupStamp()}.tar.gz`);
   const partial = outPath + '.partial';
 
-  const staging = mkdtempSync(join(tmpdir(), 'cm-backup-stage-'));
+  // Staged beside the output, never in os.tmpdir(): a /tmp tmpfs is a fraction of the corpus (a 4 GB vector file does not fit
+  // in 2 GB of RAM-backed /tmp), while the output's own file system has to hold the archive anyway.
+  const outDir = dirname(outPath);
+  const need = snapshotNeed(durableTargets(dataDir).filter((t) => includeVectors || !t.isVector).map((t) => t.srcPath));
+  const short = roomShortfall(outDir, need);
+  if (short) throw new Error(short);
+  const staging = mkdtempSync(join(outDir, '.cm-backup-stage-'));
   try {
     mkdirSync(join(staging, 'data', 'vector-db'), { recursive: true });
     mkdirSync(join(staging, 'config'), { recursive: true });
