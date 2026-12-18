@@ -35,3 +35,11 @@ export function newsLines(items: NewsItem[], max: number = NEWS_MAX): string[] {
   if (items.length > max) lines.push(`  … and ${items.length - max} more in CHANGELOG.md`);
   return lines;
 }
+
+/** The milestone line for an update that crosses into a new MAJOR (from < N.0.0 to >= N.0.0, N the major of `to`);
+ *  null for a minor or patch update, a downgrade or a version it cannot read. 1.0 is "the first stable release". */
+export function milestoneLine(from: string, to: string): string | null {
+  const major = /^(\d+)\./.exec(to)?.[1];
+  if (!major || !/^\d+\.\d+\.\d+/.test(from) || compareSemver(from, `${major}.0.0`) >= 0) return null;
+  return `  ⚓ Captain Memo ${major}.0: ${major === '1' ? 'the first stable release' : 'a new major release'}`;
+}

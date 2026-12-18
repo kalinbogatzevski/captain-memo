@@ -1,6 +1,6 @@
 // #129: the one-time upgrade banner lists what changed between the two versions, read from the CHANGELOG.
 import { test, expect } from 'bun:test';
-import { whatsNew, newsLines, NEWS_MAX } from '../../src/shared/whats-new.ts';
+import { whatsNew, newsLines, milestoneLine, NEWS_MAX } from '../../src/shared/whats-new.ts';
 import { formatUpgradeBanner, formatAutoUpdateBanner } from '../../src/shared/self-update.ts';
 
 const LOG = [
@@ -47,4 +47,27 @@ test('the real CHANGELOG parses: every released entry yields headlines', async (
   const versions = [...log.matchAll(/^## \[(\d+\.\d+\.\d+)\]/gm)].map((m) => m[1]!);
   const [newest, prev] = versions;
   expect(whatsNew(log, prev!, newest!).length).toBeGreaterThan(0);
+});
+
+test('milestoneLine — one line when the update crosses into a new major, none for a minor or patch', () => {
+  expect(milestoneLine('0.118.1', '1.0.0')).toBe('  ⚓ Captain Memo 1.0: the first stable release');
+  expect(milestoneLine('0.118.1', '1.0.3')).toBe('  ⚓ Captain Memo 1.0: the first stable release');   // jumped past 1.0.0: still crossed it
+  expect(milestoneLine('1.4.0', '2.0.0')).toBe('  ⚓ Captain Memo 2.0: a new major release');
+  expect(milestoneLine('0.9.0', '2.1.0')).toBe('  ⚓ Captain Memo 2.0: a new major release');
+  expect(milestoneLine('1.0.0', '1.1.0')).toBeNull();
+  expect(milestoneLine('1.0.0', '1.0.1')).toBeNull();
+  expect(milestoneLine('0.4.0', '0.5.0')).toBeNull();
+  expect(milestoneLine('1.0.0', '0.9.0')).toBeNull();
+  expect(milestoneLine('?', '1.0.0')).toBeNull();
+  const b = formatUpgradeBanner('0.118.1', '1.0.0', [milestoneLine('0.118.1', '1.0.0')!, ...newsLines([{ version: '1.0.0', text: 'x' }])]).split('\n');
+  expect(b.slice(0, 3)).toEqual(['⚓ Captain Memo self-upgraded: v0.118.1 → v1.0.0', '  ⚓ Captain Memo 1.0: the first stable release', '  What changed:']);
+});
+
+test('the 1.0.0 banner opens with the Highlights, not the Upgrade notes', async () => {
+  const log = await Bun.file(new URL('../../CHANGELOG.md', import.meta.url)).text();
+  const lines = newsLines(whatsNew(log, '0.118.1', '1.0.0'));
+  expect(lines.slice(1, 6).join('\n')).toBe([
+    'Fleet search is signed by your owner key', 'Safer cockpit updates', 'Log out everywhere',
+    'Sealed by default between captains', 'Sessions outside tmux show across the fleet',
+  ].map((t) => `  • ${t}`).join('\n'));
 });

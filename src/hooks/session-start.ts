@@ -8,7 +8,7 @@ import { DEFAULT_HOOK_TIMEOUT_MS, ENV_HOOK_TIMEOUT_MS, DEFAULT_WORKER_PORT, DATA
 import { VERSION } from '../shared/version.ts';
 import { consumeUpgrade, formatUpgradeBanner, formatAutoUpdateBanner, formatAutoUpdateBlockedBanner, formatRollbackBanner, writeMarker, compareSemver } from '../shared/self-update.ts';
 import { staleWindowsShimNotice } from '../shared/windows-shim.ts';
-import { newsLines, type NewsItem } from '../shared/whats-new.ts';
+import { newsLines, milestoneLine, type NewsItem } from '../shared/whats-new.ts';
 import { runAutoUpdatePass, startPromptUpdate, takeUnshownOutcome, type AutoUpdateOutcome } from './auto-update.ts';
 import { ensureWorkerHealthy } from '../shared/worker-health.ts';
 import { readTransition, markSessionDegraded, type WorkerTransition } from '../shared/worker-transition.ts';
@@ -539,6 +539,11 @@ if (isMainModule(import.meta)) {
 /** #129: what changed between two versions, for the one-time upgrade banner: the headlines the worker reads from
  *  its CHANGELOG (GET /whats-new). Best-effort: no lines on any failure, and the banner still says what updated. */
 async function fetchNews(from: string, to: string): Promise<string[]> {
+  const milestone = milestoneLine(from, to);   // from the two versions alone, so it shows even when the worker cannot answer
+  return [...(milestone ? [milestone] : []), ...await fetchHeadlines(from, to)];
+}
+
+async function fetchHeadlines(from: string, to: string): Promise<string[]> {
   try {
     const r = await workerFetch<{ items: NewsItem[] }>(`/whats-new?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { method: 'GET', timeoutMs: 1_000 });
     return r.ok && r.body ? newsLines(r.body.items) : [];
