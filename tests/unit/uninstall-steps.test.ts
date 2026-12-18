@@ -146,3 +146,25 @@ test('--purge as root (no sudo) deletes only a data dir root owns, symlinks reso
     expect(existsSync(mine)).toBe(false);
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
+
+// Review 2026-12-18 (2): root without sudo still rm -rf'd an inherited CAPTAIN_MEMO_DATA_DIR naming any root-owned dir (/etc).
+// It now needs positive evidence of a data dir, and never takes '/', a passwd home, or a symlink as the final component.
+import { rootPurgeRefusal } from '../../src/cli/commands/uninstall.ts';
+
+test('rootPurgeRefusal: no symlink, no /, no home, no dir without meta.sqlite3/observations.db', () => {
+  const t = mkdtempSync(join(tmpdir(), 'cm-purge-evidence-'));
+  try {
+    const etc = join(t, 'etc'); mkdirSync(etc); writeFileSync(join(etc, 'passwd'), 'x');
+    const data = join(t, 'data'); mkdirSync(data); writeFileSync(join(data, 'observations.db'), 'x');
+    const link = join(t, 'link'); symlinkSync(data, link);
+    const home = join(t, 'home'); mkdirSync(home); writeFileSync(join(home, 'meta.sqlite3'), 'x');
+    expect(rootPurgeRefusal(etc, [])).toMatch(/no meta\.sqlite3 or observations\.db/);
+    expect(rootPurgeRefusal(link, [])).toMatch(/is a symlink/);
+    expect(rootPurgeRefusal('/', [])).toMatch(/it is \//);
+    expect(rootPurgeRefusal(home, [home])).toMatch(/home directory/);
+    expect(rootPurgeRefusal(join(t, 'gone'), [])).toMatch(/not readable/);
+    // Evidence present: only the ownership check is left, which a non-root owner fails and root passes.
+    if (process.getuid?.() === 0) expect(rootPurgeRefusal(data, [])).toBeNull();
+    else expect(rootPurgeRefusal(data, [])).toMatch(/owned by uid/);
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});

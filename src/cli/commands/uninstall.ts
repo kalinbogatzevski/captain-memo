@@ -8,7 +8,7 @@ import { existsSync, unlinkSync, lstatSync, rmSync, readdirSync, statSync, realp
 import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
-import { isWindows, invokingAccount, actsForSudoUser } from '../../shared/platform.ts';
+import { isWindows, invokingAccount, actsForSudoUser, passwdHomes } from '../../shared/platform.ts';
 import { WORKER_ENV_PATH, CONFIG_DIR, DATA_DIR, DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
 import { retireWorkerEnv } from '../../shared/worker-env.ts';
 import { getServiceManager, type ServiceManager, type StopOptions } from '../../services/service-manager/index.ts';
@@ -191,11 +191,27 @@ export function purgeOrKeepData(purge: boolean, uid: number | null = currentUid(
       if (r.status === 0) ok(`removed ${dir}`); else warn(`could not remove ${dir} as ${sudoUser}`);
       return;
     }
-    const real = realpathSync(dir), refusal = rootInForeignHome(uid, real, 'to purge it');
+    const refusal = rootPurgeRefusal(dir);
     if (refusal) { header('Purging data'); warn(refusal); return; }
-    dir = real;
+    dir = realpathSync(dir);
   }
   purgeData(dir);
+}
+
+/** Root without sudo purges a dir named by an inherited CAPTAIN_MEMO_DATA_DIR (`su -m` keeps it): rm -rf only what is
+ *  positively a Captain Memo data dir. Refused: a symlink as the final component (not followed), '/', any passwd home itself,
+ *  a dir with neither meta.sqlite3 nor observations.db at its top, and a dir root does not own. Returns the refusal, or null. */
+export function rootPurgeRefusal(dir: string, homes: string[] = passwdHomes()): string | null {
+  const no = (why: string): string => `refusing to purge ${dir} as root: ${why}`;
+  let st;
+  try { st = lstatSync(dir); } catch { return no('it is not readable'); }
+  if (st.isSymbolicLink()) return no('it is a symlink');
+  const real = realpathSync(dir);
+  if (real === '/') return no('it is /');
+  if (homes.some((h) => { try { return realpathSync(h) === real; } catch { return false; } })) return no('it is a home directory');
+  const isFile = (f: string): boolean => { try { return lstatSync(join(real, f)).isFile(); } catch { return false; } };
+  if (!isFile('meta.sqlite3') && !isFile('observations.db')) return no('it holds no meta.sqlite3 or observations.db, so it is not a Captain Memo data dir');
+  return rootInForeignHome(0, real, 'to purge it');
 }
 
 /** Where the unwire runs. It edits files in the invoking user's home: as root under sudo it runs as SUDO_USER instead

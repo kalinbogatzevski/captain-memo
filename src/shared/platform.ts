@@ -83,6 +83,15 @@ export function passwdHome(user: string): string {
   return r.status === 0 ? (r.stdout.split(':')[5] ?? '').trim() : '';
 }
 
+/** Every home the directory service lists (getent passwd / dscl), '' entries dropped; [] on Windows. */
+export function passwdHomes(): string[] {
+  if (isWindows) return [];
+  const r = isMac ? spawnSync('dscl', ['.', '-list', '/Users', 'NFSHomeDirectory'], { encoding: 'utf-8' })
+    : spawnSync('getent', ['passwd'], { encoding: 'utf-8' });
+  if (r.status !== 0) return [];
+  return r.stdout.split('\n').map((l) => (isMac ? l.trim().split(/\s+/).slice(1).join(' ') : l.split(':')[5] ?? '').trim()).filter(Boolean);
+}
+
 /** Root acting for the user who ran `sudo` (SUDO_USER set and not root). Only then is SUDO_USER trusted. */
 export const actsForSudoUser = (uid: number | null, sudoUser: string | undefined): sudoUser is string =>
   uid === 0 && !!sudoUser && sudoUser !== 'root';
