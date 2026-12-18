@@ -321,8 +321,11 @@ export const gitLookup: CommitLookup = {
  *  A commit in a form COMMIT_RE does not read (`timeout -k 5 60 git commit`, `xargs git commit`) still gets the dir in effect at
  *  the first segment that names git and commit, so an earlier `cd` is never lost; git verifies the sha there. */
 const ARG = String.raw`(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])+`;   // one shell word
-const CD_RE = new RegExp(String.raw`^cd\s+(${ARG})(?:\s+\d*[<>]&?\S*)*$`);
-const SH_C_RE = /^(?:ba|z)?sh\s+-\w*c\w*\s+('[^']*'|"[^"]*")$/;
+// No two quantifiers here may take the same character: `[<>]&?\S*` (both take '&') backtracked 2^n on n redirects behind an
+// open quote (shellSegments then keeps the '&'s); 24 took 2.7 s. CD_MAX caps what a cd is tried on all the same.
+const CD_RE = new RegExp(String.raw`^cd\s+(${ARG})(?:\s+\d*[<>]\S*)*$`);
+const CD_MAX = 4096;
+const SH_C_RE = /^(?:ba|z)?sh\s+-[^\Wc]*c\w*\s+('[^']*'|"[^"]*")$/;
 const COMMIT_RE = new RegExp(String.raw`^(?:(?:then|else|elif|do|!|\{|time|command|exec|nohup|sudo|env|timeout\s+\S+|\w+=(?:${ARG})?)\s+)*`
   + String.raw`git((?:\s+(?:-C\s+(?:${ARG})|-c\s+(?:${ARG})|--[\w-]+(?:=\S+)?))*)\s+commit\b`);
 export function candidateRepos(command: string, cwd: string | undefined): string[] {
@@ -335,7 +338,7 @@ export function candidateRepos(command: string, cwd: string | undefined): string
   const walk = (cmd: string, dir: string | undefined): void => {
     for (const seg of shellSegments(cmd.replace(/\\\r?\n/g, ' '))) {
       const s = seg.trim();
-      const cd = CD_RE.exec(s);
+      const cd = s.length <= CD_MAX ? CD_RE.exec(s) : null;
       if (cd) { dir = at(dir, cd[1]!); continue; }
       const sh = SH_C_RE.exec(s);
       if (sh) { walk(sh[1]!.slice(1, -1), dir); continue; }

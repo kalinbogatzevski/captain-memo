@@ -282,3 +282,17 @@ describe('usage tasks', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+// Review 2026-12-18: CD_RE's `[<>]&?\S*` gave every '&' two owners, so a cd with n redirects behind an open quote (kept as one
+// segment) backtracked 2^n: 24 took 2.7 s. 40 of them must now be instant, and a cd as long as CD_MAX or more is not tried.
+test('candidateRepos is linear on a cd with many quoted >&x redirects', () => {
+  const cmd = 'cd /a >"' + ' >&x'.repeat(40) + ' y; git commit -m m';
+  const t = performance.now();
+  candidateRepos(cmd, '/w');
+  expect(performance.now() - t).toBeLessThan(100);
+  expect(candidateRepos('cd /a >/dev/null 2>&1 && git commit -m m', '/w')).toContain('/a');
+  expect(candidateRepos(`cd /a${' >x'.repeat(2000)}\ngit commit -m m`, '/w')).toEqual(['/w']);
+  const t2 = performance.now();
+  candidateRepos('sh -' + 'c'.repeat(20000) + ' x', '/w');
+  expect(performance.now() - t2).toBeLessThan(100);
+});
