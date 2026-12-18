@@ -56,7 +56,7 @@ So I sat down to build that "something different" for myself, and ended up with 
   - `openai-compatible` — Ollama / LM Studio / vLLM / OpenAI / OpenRouter / DeepSeek / Groq / Together / Mistral / etc.
 - **Four embedder backends**, picked at install time:
   - `voyage-hosted` *(default)* — Voyage API (`voyage-4-lite`, 1024-dim). Free signup, ~$0.30/year typical use, fast on any hardware.
-  - `local-sidecar` — `voyageai/voyage-4-nano` open weights via a self-contained FastAPI sidecar (offline, private, 2048-dim, AVX2 recommended; Linux and Windows only, there is no macOS build)
+  - `local-sidecar` — `voyageai/voyage-4-nano` open weights via a self-contained FastAPI sidecar (offline, private, 2048-dim, AVX2 recommended; this one optional component has no macOS build yet; Captain Memo itself runs natively on macOS)
   - `openai-compatible` — Any `/v1/embeddings` endpoint (Ollama, OpenAI, OpenRouter, etc.)
   - `skip` — keyword-only retrieval (FTS5 only, no vectors)
 - **Auto-injected context.** A `<memory-context>` envelope is added to each user prompt that memory has something for in Claude Code and in native-hook-capable Codex and Gemini releases. The model sees relevant memory, skills, and prior session observations before it answers; the short header on the envelope tells it the items may be stale and are leads to check against the code or live data before it states a fact from one, and to cite what it uses. When recall finds nothing and nothing is degraded, nothing is injected. The same hook puts one line, `now 2026-12-11 20:51 +02:00` (this host's local date, time and UTC offset), in front of each prompt, so a session that stays open for days can read due times and pace itself without a shell call. Kimi CLI's hooks capture its sessions, but as of Kimi CLI 1.52.0 a prompt hook's output does not reach the model, so Kimi reads memory through the MCP tools.
@@ -88,7 +88,7 @@ With Captain Fleet, memory across machines is **shared, never merged**. Each mac
 | If you choose | Extra requirement | Approx footprint |
 |---|---|---|
 | **Hosted Voyage API** *(recommended)* | Free API key from [dash.voyageai.com](https://dash.voyageai.com), outbound HTTPS | ~$0.30/year typical use, no install bloat |
-| **Local voyage-4-nano sidecar** | Linux or Windows (not macOS), Python 3.11+, AVX2 CPU recommended (works without — ~10× slower), 4 GB RAM, ~6 GB disk | Self-contained but heavy; bring patience for first-time pip install + model download |
+| **Local voyage-4-nano sidecar** | Linux or Windows (this component only; Captain Memo itself runs natively on macOS), Python 3.11+, AVX2 CPU recommended (works without — ~10× slower), 4 GB RAM, ~6 GB disk | Self-contained but heavy; bring patience for first-time pip install + model download |
 | **Other OpenAI-compatible endpoint** (Ollama, OpenAI, OpenRouter) | Whatever your endpoint requires | Depends on backend |
 
 **And, depending on the summarizer you pick:**
@@ -152,7 +152,7 @@ A summarizer that stops while the worker is running comes back on its own: with 
 | Pick | When |
 |---|---|
 | **Hosted Voyage API** *(recommended)* | Best for most users. Fast on any hardware, ~$0.30/year typical use, free signup at [dash.voyageai.com](https://dash.voyageai.com). 1024-dim. |
-| Local voyage-4-nano sidecar | You want offline / fully-private inference. Needs AVX2 CPU + 6 GB Python install. 2048-dim. Not offered on macOS. |
+| Local voyage-4-nano sidecar | You want offline / fully-private inference. Needs AVX2 CPU + 6 GB Python install. 2048-dim. This component is not offered on macOS yet; Captain Memo itself runs natively there. |
 | External /v1/embeddings | Self-hosted (Ollama, vLLM, llama.cpp), or another hosted provider. |
 | Skip | Keyword-only retrieval (FTS5, no vectors). Search quality drops a lot. |
 

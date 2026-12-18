@@ -2,10 +2,69 @@
 
 All notable changes to captain-memo are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
-semantic-ish versioning while pre-1.0. Full notes for each release live on the
+[Semantic Versioning](https://semver.org/) from 1.0.0: a major release names the action it needs from you under
+"Upgrade notes", minors add features, patches only fix. Full notes for each release live on the
 [GitHub releases page](https://github.com/kalinbogatzevski/captain-memo/releases).
 
 ## [Unreleased]
+
+## [1.0.0] — 2026-12-18
+
+The first stable release. Before giving it that number we audited the whole system, from who can reach the worker to
+how it deletes, backs up and restores, and fixed what we found.
+
+### Highlights
+- **The worker's API needs its token by default.** Browser requests are refused on every route.
+- **Safer backup, restore and uninstall.** Restore checks the archive itself, takes the vacuum lock and refuses a
+  running worker; uninstall cleans up the other AI tools and, under `sudo`, works on your own data, not root's.
+- **A failed update never resets your edits.** An auto-update that does not boot rolls back only a clean checkout
+  that is still on the release it installed.
+- **Know what your work cost.** `captain-memo usage tasks` shows the tokens and cost of each finished task or landed commit.
+
+### Upgrade notes
+- The worker's local HTTP API now requires its token by default (`CAPTAIN_MEMO_WORKER_AUTH=enforce`). Everything
+  this package installs already sends it (since 0.52.0). A plugin-only install that talks to a worker on another
+  machine needs that worker's `worker.token` copied over, or `CAPTAIN_MEMO_WORKER_AUTH=warn` on that worker; in
+  warn mode a tokenless request is served only on a loopback Host. `captain-memo doctor` says which.
+- Running sessions keep the old hook bundle until they restart. Nothing is lost.
+
+### Security
+- The worker refuses any request with an `Origin` header (403) and a non-JSON POST body (415) on every route, and
+  counts refused tokenless callers per route (capped) so doctor can name them.
+- `POST /remember` cannot write outside the memory folders: the target folder is confined, and a type or slug with a
+  path separator is refused.
+- Backup archives are read fail-closed: a malformed tar or pax header, a meta header over 1 MiB, a NUL in a member
+  path, or a directory where a restored file belongs is refused before anything is written, and the extracted stage
+  is walked again before the swap.
+- Uninstall as root: `--purge` deletes only a proven Captain Memo data folder (it, its marker and every folder above
+  it owned by root and not writable by others), checked again just before the delete; a user-mode uninstall refuses
+  a home that is not the invoking user's. A root `--system` install that would read another user's home is refused.
+- `usage tasks` runs git with a 15 s timeout, ignores repo config that could run commands, asks only the folders a
+  commit ran in, and its command patterns no longer backtrack.
+
+### Added
+- `captain-memo usage tasks`: tokens and cost per closed homework item or landed commit.
+- The session banner leads with a milestone line when an update crosses into a new major version.
+- `bun run test:related` runs only the tests a change can reach (for contributors).
+
+### Changed
+- The last 15% of an account's week stays reserved for you except in the last 24 h before its weekly reset
+  (`CAPTAIN_MEMO_ACCOUNT_RESERVE_RELEASE_H`).
+- Untracked files no longer block an auto-update.
+- Doctor gives Windows Defender exclusion advice only where Defender is the active antivirus.
+
+### Fixed
+- An auto-update that fails to boot resets the checkout only when it is still on the release just installed and has
+  no local edits; otherwise it leaves it, says why, restarts the old worker and skips that release (#1845).
+- `get_full` no longer returns a forgotten observation; the forget cleanup survives a busy or failing database
+  without losing ids.
+- Restore takes the vacuum lock, checks free space from the archive's real contents, refuses a live worker, and
+  backups stage on the data's own disk.
+- Uninstall stops the worker on Windows before removing its task, removes Captain Memo from the other AI tools'
+  configs (as the invoking user under `sudo`), and `--purge` deletes the invoking user's data folder under `sudo`.
+- The worker logs a reader refusal or failure instead of failing silently.
+- The README no longer reads as if Captain Memo had no macOS build: it runs natively on macOS; only the optional
+  local voyage-4-nano sidecar is Linux and Windows only.
 
 ## [0.66.5] — 2026-12-11
 

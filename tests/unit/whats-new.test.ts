@@ -67,9 +67,9 @@ test('milestoneLine — one line when the update crosses into a new major, none 
 
 test('the 1.0.0 banner opens with the Highlights, not the Upgrade notes', async () => {
   const log = await Bun.file(new URL('../../CHANGELOG.md', import.meta.url)).text();
-  const lines = newsLines(whatsNew(log, '0.118.1', '1.0.0'));
-  expect(lines.slice(1, 6).join('\n')).toBe([
-    'Fleet search is signed by your owner key', 'Safer cockpit updates', 'Log out everywhere',
-    'Sealed by default between captains', 'Sessions outside tmux show across the fleet',
+  const lines = newsLines(whatsNew(log, '0.66.5', '1.0.0'));
+  expect(lines.slice(1, 5).join('\n')).toBe([
+    "The worker's API needs its token by default", 'Safer backup, restore and uninstall',
+    'A failed update never resets your edits', 'Know what your work cost',
   ].map((t) => `  • ${t}`).join('\n'));
 });

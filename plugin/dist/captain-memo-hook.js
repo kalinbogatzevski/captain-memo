@@ -998,7 +998,7 @@ class SystemdServiceManager {
       const ctl = new AbortController;
       const t = setTimeout(() => ctl.abort(), 3000);
       try {
-        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: "POST", headers: workerAuthHeaders(), signal: ctl.signal });
+        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: "POST", headers: { "content-type": "application/json", ...workerAuthHeaders() }, body: "{}", signal: ctl.signal });
       } catch {} finally {
         clearTimeout(t);
       }
@@ -1162,7 +1162,7 @@ class LaunchdServiceManager {
       const ctl = new AbortController;
       const t = setTimeout(() => ctl.abort(), 3000);
       try {
-        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: "POST", headers: workerAuthHeaders(), signal: ctl.signal });
+        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: "POST", headers: { "content-type": "application/json", ...workerAuthHeaders() }, body: "{}", signal: ctl.signal });
       } catch {} finally {
         clearTimeout(t);
       }
@@ -1394,7 +1394,7 @@ class WindowsScheduledTaskServiceManager {
       const ctl = new AbortController;
       const t = setTimeout(() => ctl.abort(), 3000);
       try {
-        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: "POST", headers: workerAuthHeaders(), signal: ctl.signal });
+        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: "POST", headers: { "content-type": "application/json", ...workerAuthHeaders() }, body: "{}", signal: ctl.signal });
       } catch {} finally {
         clearTimeout(t);
       }
@@ -1469,7 +1469,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "0.66.5",
+    version: "1.0.0",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder.",
     type: "module",
     private: true,
@@ -1505,6 +1505,7 @@ var init_package = __esm(() => {
     },
     scripts: {
       test: "bun test --timeout 15000",
+      "test:related": "bun scripts/related-tests.ts --run",
       "test:unit": "bun test --timeout 15000 tests/unit/",
       "test:integration": "bun test --timeout 15000 tests/integration/",
       "test:hooks": "bun test --timeout 15000 tests/hooks/",
@@ -1730,7 +1731,7 @@ function applyUpdateToRef(port, installDir, ref, fromVersion) {
   if (!isSafeRefName(ref))
     return { ok: false, from: fromVersion, code: "pull_failed", reason: "unsafe ref name" };
   resetBuildOutput(port, installDir);
-  const status = port.run(["git", "status", "--porcelain"], installDir);
+  const status = port.run(["git", "status", "--porcelain", "--untracked-files=no"], installDir);
   if (status.code !== 0)
     return { ok: false, from: fromVersion, code: "dirty_tree", reason: "git status failed" };
   if (status.stdout.trim().length > 0)
@@ -1749,6 +1750,20 @@ function applyUpdateToRef(port, installDir, ref, fromVersion) {
 }
 function installDeps(port, installDir, bunPath) {
   return port.run([bunPath, "install"], installDir, 300000);
+}
+function rollbackRefusal(port, installDir, releaseSha) {
+  if (!releaseSha)
+    return "HEAD was unreadable right after the update";
+  const head = port.run(["git", "rev-parse", "HEAD"], installDir);
+  if (head.code !== 0 || head.stdout.trim() !== releaseSha)
+    return `HEAD is not the release just landed ${releaseSha.slice(0, 12)}: the checkout was changed since the update`;
+  resetBuildOutput(port, installDir);
+  const status = port.run(["git", "status", "--porcelain", "--untracked-files=no"], installDir);
+  if (status.code !== 0)
+    return "git status failed";
+  if (status.stdout.trim().length > 0)
+    return "the checkout has uncommitted changes";
+  return null;
 }
 function rollbackTo(port, installDir, sha, bunPath) {
   if (!isSafeRefName(sha))
@@ -1905,6 +1920,8 @@ async function runAutoUpdatePass(o) {
       const res = runAutoUpdate(port, installDir, skipped && compareSemver(skipped, version) > 0 ? skipped : version, process.execPath);
       if (res)
         res.from = version;
+      const head = res?.ok ? port.run(["git", "rev-parse", "HEAD"], installDir) : null;
+      const releaseSha = head?.code === 0 ? head.stdout.trim() : "";
       writeStamp(fetchFailed ? stamp.failures + 1 : 0);
       if (res?.ok) {
         const wport = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
@@ -1921,7 +1938,8 @@ async function runAutoUpdatePass(o) {
           return { kind: "updated", res };
         }
         const failed = await readInstance(wport);
-        const rolled = res.priorSha ? rollbackTo(port, installDir, res.priorSha, process.execPath) : false;
+        const refused = res.priorSha ? rollbackRefusal(port, installDir, releaseSha) : null;
+        const rolled = res.priorSha && !refused ? rollbackTo(port, installDir, res.priorSha, process.execPath) : false;
         if (res.to) {
           try {
             writeFileSync8(SKIPPED_RELEASE_FILE, res.to + `
@@ -1934,7 +1952,7 @@ async function runAutoUpdatePass(o) {
           clearTransition();
           wroteTransition = false;
         }
-        logHookError(o.event, new Error(`auto-update to ${res.to} failed to boot; rolled back=${rolled}`));
+        logHookError(o.event, new Error(`auto-update to ${res.to} failed to boot; rolled back=${rolled}${refused ? ` (refused: ${refused})` : ""}`));
         return { kind: "rolled-back", res, rolled };
       }
       if (res && !res.ok) {
@@ -2602,7 +2620,7 @@ function claudeAccountsNote(env, homeEntries, nowMs, starts = false, platform = 
   const blind = accounts.filter((a) => !claudeAccountUsage(env, a));
   return [
     `## Claude accounts on this machine: ${accounts.join(", ")}`,
-    "- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner) and its reasons; exit 3 = no account has room, start nothing and say so.",
+    "- Before you start another Claude session here (tmux, a terminal, a lane), run `captain-memo accounts pick`: it prints the account dir with the most room left per hour until its weekly reset (15% kept for the owner until the last 24 h before that reset) and its reasons; exit 3 = no account has room, start nothing and say so.",
     "- Start it as `CLAUDE_CONFIG_DIR=<that dir> claude ...`, except ~/.claude: leave CLAUDE_CONFIG_DIR unset for that one.",
     ...starts ? ["- `native_session_open` and homework jobs pick by themselves when you name no `claude_account`; a homework job waits while no account has room."] : [],
     ...blind.length ? [`- No usage figures for ${blind.join(", ")} (the pick calls that unknown): only the bundled status line writes them, set as the statusLine in that account's own settings.json; \`captain-memo accounts pick\` prints how.`] : []
@@ -2657,14 +2675,20 @@ function staleWindowsShimNotice(path = isWindows ? windowsCliShimPath() : null, 
 // src/shared/whats-new.ts
 init_self_update();
 var NEWS_MAX = 5;
-function newsLines(items, max = NEWS_MAX) {
+function newsLines(items, max = NEWS_MAX, total = items.length) {
   if (items.length === 0)
     return [];
   const multi = new Set(items.map((i) => i.version)).size > 1;
   const lines = ["  What changed:", ...items.slice(0, max).map((i) => `  \u2022 ${i.text}${multi ? ` (${i.version})` : ""}`)];
-  if (items.length > max)
-    lines.push(`  \u2026 and ${items.length - max} more in CHANGELOG.md`);
+  if (total > max)
+    lines.push(`  \u2026 and ${total - max} more in CHANGELOG.md`);
   return lines;
+}
+function milestoneLine(from, to) {
+  const major = /^(\d+)\./.exec(to)?.[1];
+  if (!major || !/^\d+\.\d+\.\d+/.test(from) || compareSemver(from, `${major}.0.0`) >= 0)
+    return null;
+  return `  \u2693 Captain Memo ${major}.0: ${major === "1" ? "the first stable release" : "a new major release"}`;
 }
 
 // src/hooks/session-start.ts
@@ -3052,9 +3076,13 @@ if (isMainModule(import.meta)) {
   }
 }
 async function fetchNews(from, to) {
+  const milestone = milestoneLine(from, to);
+  return [...milestone ? [milestone] : [], ...await fetchHeadlines(from, to)];
+}
+async function fetchHeadlines(from, to) {
   try {
     const r = await workerFetch(`/whats-new?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { method: "GET", timeoutMs: 1000 });
-    return r.ok && r.body ? newsLines(r.body.items) : [];
+    return r.ok && r.body ? newsLines(r.body.items, undefined, r.body.total) : [];
   } catch {
     return [];
   }
