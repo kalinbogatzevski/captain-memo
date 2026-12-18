@@ -240,7 +240,7 @@ const UNWIRE: Record<string, (home: string, r: UnwireResult) => void> = {
     const two = kimiCodeHomeDir(home);
     editFile(join(one, 'mcp.json'), r, jsonEdit([['mcpServers', NAME]], 'MCP server'));
     editFile(join(one, 'config.toml'), r, tomlEdit(removeKimiPieces));
-    if (read(join(one, 'config.toml'))?.includes(KIMI_BEGIN)) r.left.push(`${join(one, 'config.toml')}: the provider block between "${KIMI_BEGIN}" and its end marker is what makes kimi launchable as a captain; delete it by hand if you want it gone`);
+    if (read(join(one, 'config.toml'))?.includes(KIMI_BEGIN)) r.left.push(`${join(one, 'config.toml')}: the provider block between "${KIMI_BEGIN}" and its end marker is what makes bare "kimi" launchable; delete it by hand if you want it gone`);
     editFile(join(two, 'mcp.json'), r, jsonEdit([['mcpServers', NAME]], 'MCP server'));
     editFile(join(two, 'config.toml'), r, tomlEdit(removeKimiPieces));
     dropSkills(join(one, 'skills'), r);
