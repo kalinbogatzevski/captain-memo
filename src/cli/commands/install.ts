@@ -511,6 +511,16 @@ export function rootServiceWarning(mode: InstallMode, uid: number | null, sudoUs
     : null;
 }
 
+/** --system as root without sudo while $HOME is not root's passwd home (`su -m` keeps the caller's): refused. Every
+ *  homedir()-derived path the system install feeds the root service would land in that user-writable home: the data dir
+ *  (writeWorkerEnv), the worker's PATH (workerPath), the cross-AI wiring (connectCrossAi), LOGS_DIR (macOS). */
+export function rootForeignHomeRefusal(mode: InstallMode, uid: number | null, sudoUser: string | undefined,
+  home: string = homedir(), rootHome: string = invokingAccount(uid, sudoUser).home): string | null {
+  if (mode !== 'system' || uid !== 0 || actsForSudoUser(uid, sudoUser) || resolve(home) === resolve(rootHome)) return null;
+  return `refusing a --system install as root with HOME=${home} (root's home is ${rootHome}): the root-run worker would take its `
+    + 'data dir and PATH from that home. Run it via sudo from your account, or as root with a clean environment (`su -`).';
+}
+
 function realUserAndGroup(): { user: string; group: string; home: string } {
   // Windows has no getent/id and no concept of a unix primary group; gatherConfig()
   // only needs `home` (to build the default watch globs). Resolve it natively and
@@ -1544,6 +1554,7 @@ Both modes: re-running preserves existing config (flags/env override). To remove
   }
 
   ensureSudoFor(mode);
+  { const r = rootForeignHomeRefusal(mode, process.getuid?.() ?? null, process.env.SUDO_USER); if (r) fail(r); }
   const paths = resolvePaths(mode);
 
   const bunPath = whichBun();

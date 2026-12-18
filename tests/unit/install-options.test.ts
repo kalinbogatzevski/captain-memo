@@ -35,3 +35,16 @@ test('a system install as root without sudo warns that the worker runs as root; 
   expect(rootServiceWarning('user', 0, undefined)).toBeNull();
   expect(rootServiceWarning('system', 1000, undefined)).toBeNull();
 });
+
+// Review 2026-12-18 (2): that root worker still took its data dir and PATH from homedir(), i.e. $HOME, which `su -m` keeps from
+// the calling user: a root service reading a user-writable home. With a foreign $HOME it is now refused.
+import { rootForeignHomeRefusal } from '../../src/cli/commands/install.ts';
+
+test('a system install as root without sudo is refused when $HOME is not root\'s passwd home', () => {
+  expect(rootForeignHomeRefusal('system', 0, undefined, '/home/alice', '/root')).toMatch(/refusing .*HOME=\/home\/alice/);
+  expect(rootForeignHomeRefusal('system', 0, 'root', '/home/alice', '/root')).toMatch(/refusing/);
+  expect(rootForeignHomeRefusal('system', 0, undefined, '/root/', '/root')).toBeNull();
+  expect(rootForeignHomeRefusal('system', 0, 'alice', '/home/alice', '/root')).toBeNull();   // sudo: acts for alice
+  expect(rootForeignHomeRefusal('user', 0, undefined, '/home/alice', '/root')).toBeNull();
+  expect(rootForeignHomeRefusal('system', 1000, undefined, '/home/alice', '/root')).toBeNull();
+});
