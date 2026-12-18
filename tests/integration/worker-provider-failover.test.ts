@@ -206,11 +206,19 @@ test('4. /remember reaches the NEW transport after a failover (the boot-capture 
   await flush(port, 's1');           // forces the demotion
   seen.length = 0;
 
-  const res = await fetch(`http://localhost:${port}/remember`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ body: 'We standardize on Bun.', type: 'decision', targetDirOverride: workDir }),
-  });
+  // targetDirOverride must be a memory root: make workDir the remember dir (read per request) for this one call.
+  const prevRememberDir = process.env.CAPTAIN_MEMO_REMEMBER_DIR;
+  process.env.CAPTAIN_MEMO_REMEMBER_DIR = workDir;
+  let res: Response;
+  try {
+    res = await fetch(`http://localhost:${port}/remember`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'We standardize on Bun.', type: 'decision', targetDirOverride: workDir }),
+    });
+  } finally {
+    if (prevRememberDir === undefined) delete process.env.CAPTAIN_MEMO_REMEMBER_DIR; else process.env.CAPTAIN_MEMO_REMEMBER_DIR = prevRememberDir;
+  }
   expect(res.status).toBe(200);
   // writeMemory captured `generate` from a per-request read of the transport option. Before the
   // indirection that read handed back the DEAD provider — a green worker writing nothing.

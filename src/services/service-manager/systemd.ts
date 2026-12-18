@@ -123,7 +123,7 @@ class SystemdServiceManager implements ServiceManager {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 3_000);
       try {
-        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: 'POST', headers: workerAuthHeaders(), signal: ctl.signal });
+        await fetch(`http://127.0.0.1:${port}/shutdown`, { method: 'POST', headers: { 'content-type': 'application/json', ...workerAuthHeaders() }, body: '{}', signal: ctl.signal });
       } catch {
         // ignore — fall through to systemctl stop
       } finally {

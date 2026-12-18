@@ -492,11 +492,11 @@ async function checkWorkerVersion(): Promise<void> {
   record({ name: 'worker version', status: v.status, detail: v.detail, ...(v.remedy ? { remedy: v.remedy } : {}) });
 }
 
-/** Worker auth (#229): is the token file there and owner-only, did doctor's own token pass, and which callers
- *  still come without one (warn mode serves them; enforce mode would refuse them). Pure, for the tests. */
+/** Worker auth (#229): is the token file there and owner-only, did doctor's own token pass, the mode, and which
+ *  callers came without one in the last 24 h (enforce refuses them, warn serves them). Pure, for the tests. */
 export function workerAuthVerdict(p: {
   token: boolean; looseMode: boolean; statsStatus: number | null;
-  report?: { mode: string; armed: boolean; tokenless: Record<string, TokenlessRow> } | null; now: number;
+  report?: { mode: string; armed: boolean; tokenless: Record<string, TokenlessRow>; refused?: Record<string, TokenlessRow> } | null; now: number;
 }): Check {
   const name = 'worker auth';
   if (!p.token) return { name, status: 'FAIL', detail: `no readable token at ${WORKER_TOKEN_PATH}`, remedy: 'restart the worker: it creates the file on start (and logs why when it cannot)' };
@@ -504,11 +504,18 @@ export function workerAuthVerdict(p: {
   if (p.statsStatus === 401 || p.statsStatus === 503) return { name, status: 'FAIL', detail: `the worker refused doctor's token (HTTP ${p.statsStatus})`, remedy: 'restart the worker so it reads the current token file' };
   if (!p.report) return { name, status: 'PASS', detail: 'token file present and owner-only (this worker does not report tokenless calls)' };
   if (!p.report.armed) return { name, status: 'FAIL', detail: 'the worker runs without a token (it could not create or read the file)', remedy: 'see the [worker-auth] line in the worker log' };
-  const recent = Object.entries(p.report.tokenless).filter(([, r]) => p.now - r.last_at < 86_400_000);
-  if (p.report.mode === 'enforce') return { name, status: 'PASS', detail: 'enforced: every call except /health needs the token' };
-  if (recent.length === 0) return { name, status: 'PASS', detail: 'warn mode, and no tokenless call in the last 24 h', remedy: 'safe to set CAPTAIN_MEMO_WORKER_AUTH=enforce in worker.env and restart the worker' };
+  const enforce = p.report.mode === 'enforce';
+  const recent = Object.entries((enforce ? p.report.refused : p.report.tokenless) ?? {}).filter(([, r]) => p.now - r.last_at < 86_400_000);
+  const fix = `a caller that sends no token does not read ${WORKER_TOKEN_PATH}: restart the Claude/Codex/Gemini sessions and tools started before 0.52.0; a machine that reaches this worker through a tunnel (plugin-only install) needs a copy of this worker.token at the same path`;
+  if (recent.length === 0) {
+    return enforce
+      ? { name, status: 'PASS', detail: 'enforce mode: every call except /health needs the token' }
+      : { name, status: 'PASS', detail: 'warn mode (CAPTAIN_MEMO_WORKER_AUTH=warn), and no tokenless call in the last 24 h', remedy: 'remove CAPTAIN_MEMO_WORKER_AUTH=warn from worker.env and restart the worker: enforce is the default' };
+  }
   const list = recent.sort((a, b) => b[1].last_at - a[1].last_at).slice(0, 5).map(([k, r]) => `${k} x${r.count}`).join(', ');
-  return { name, status: 'WARN', detail: `warn mode: ${recent.length} route(s) still called without a token in the last 24 h (${list})`, remedy: 'restart the Claude/Codex/Gemini sessions and tools started before this upgrade, then re-run doctor' };
+  return enforce
+    ? { name, status: 'WARN', detail: `enforce mode: refused ${recent.length} route(s) called without a token in the last 24 h (${list})`, remedy: `${fix}. To serve them meanwhile, set CAPTAIN_MEMO_WORKER_AUTH=warn in worker.env and restart the worker` }
+    : { name, status: 'WARN', detail: `warn mode (CAPTAIN_MEMO_WORKER_AUTH=warn): ${recent.length} route(s) still called without a token in the last 24 h (${list})`, remedy: `${fix}; then re-run doctor and remove the warn setting` };
 }
 
 async function checkWorkerAuth(): Promise<void> {

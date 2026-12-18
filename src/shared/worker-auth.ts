@@ -8,13 +8,19 @@
 // Kept OUT of worker.env on purpose: loadWorkerEnv copies worker.env into process.env, and from there it is
 // inherited by every child the worker spawns.
 //
-// TRANSITION. A session started before this release keeps its old hook bundle (the plugin cache is versioned)
-// and its long-lived MCP server, both of which send no token. So the worker runs in one of two modes:
-//   warn    (default): a WRONG token is refused; a MISSING token is served, counted per route and logged once an
-//                      hour per route, and shown in /stats and `captain-memo doctor`.
-//   enforce          : a missing token is refused too (CAPTAIN_MEMO_WORKER_AUTH=enforce in worker.env).
+// Two modes. Every in-repo caller (hooks, MCP server, CLI, service managers, statusline) has sent the token
+// since 0.52.0, so enforce is the default:
+//   enforce (default): a missing or WRONG token is refused; refused tokenless calls are counted per route, logged once
+//                      an hour per route, and shown in /stats and `captain-memo doctor` with how to fix the caller.
+//   warn             : the escape hatch (CAPTAIN_MEMO_WORKER_AUTH=warn in worker.env): a wrong token is still refused, a
+//                      MISSING token is served, counted and logged the same way.
 // Whatever the mode, GET /health is always open (every liveness probe and the hooks' fail-open check need it),
 // and a route in alwaysEnforced() never accepts a missing token: no released client calls it tokenless.
+//
+// BROWSERS. A web page can POST to 127.0.0.1 without reading the answer: a "simple" request (text/plain, form or no
+// body) needs no CORS preflight. Whatever the mode, the gate refuses any request carrying an Origin header (browsers
+// send one on every cross-site fetch, form POST and WebSocket; no local client does), and any POST that is not
+// application/json (a JSON POST from a page needs a preflight, which carries Origin).
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
@@ -54,8 +60,9 @@ export function workerAuthHeaders(path: string = WORKER_TOKEN_PATH): Record<stri
 
 export type WorkerAuthMode = 'warn' | 'enforce';
 
+/** Only an explicit `warn` loosens it: a typo must not leave the API open. */
 export function workerAuthMode(env: Record<string, string | undefined> = process.env): WorkerAuthMode {
-  return env.CAPTAIN_MEMO_WORKER_AUTH?.trim().toLowerCase() === 'enforce' ? 'enforce' : 'warn';
+  return env.CAPTAIN_MEMO_WORKER_AUTH?.trim().toLowerCase() === 'warn' ? 'warn' : 'enforce';
 }
 
 /** Routes that never accept a missing token, whatever the mode: internal routes (`/_…`), which no client calls
@@ -69,9 +76,12 @@ export interface TokenlessRow { count: number; last_at: number }
 export interface WorkerAuthGate {
   /** null = let the request through; a Response = the refusal to send. */
   check(req: Request): Response | null;
-  /** Tokenless requests served in warn mode since boot, by "METHOD /path". */
-  report(): { mode: WorkerAuthMode; armed: boolean; tokenless: Record<string, TokenlessRow> };
+  /** Tokenless requests since boot, by "METHOD /path": served (warn mode) and refused (enforce, or an alwaysEnforced route). */
+  report(): { mode: WorkerAuthMode; armed: boolean; tokenless: Record<string, TokenlessRow>; refused: Record<string, TokenlessRow> };
 }
+
+const isJson = (req: Request): boolean =>
+  (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json';
 
 const LOG_EVERY_MS = 3_600_000;
 
@@ -83,39 +93,53 @@ export function makeWorkerAuthGate(o: {
   const log = o.log ?? ((l: string) => console.warn(l));
   const now = o.now ?? Date.now;
   const expected = o.token ? Buffer.from(o.token) : null;
-  const tokenless = new Map<string, TokenlessRow & { logged_at: number }>();
+  type Row = TokenlessRow & { logged_at: number };
+  const tokenless = new Map<string, Row>();
+  const refusedTokenless = new Map<string, Row>();
+  /** Count a tokenless call under its route; true when its once-an-hour log line is due. */
+  const bump = (m: Map<string, Row>, key: string): boolean => {
+    const t = now();
+    const row = m.get(key) ?? { count: 0, last_at: 0, logged_at: -Infinity };
+    row.count++; row.last_at = t;
+    m.set(key, row);
+    if (t - row.logged_at < LOG_EVERY_MS) return false;
+    row.logged_at = t;
+    return true;
+  };
+  const rows = (m: Map<string, Row>): Record<string, TokenlessRow> =>
+    Object.fromEntries([...m].map(([k, v]) => [k, { count: v.count, last_at: v.last_at }]));
 
   const refuse = (status: number, error: string, detail: string) => Response.json({ error, detail }, { status });
+  const notJson = (req: Request): Response | null => req.method === 'POST' && !isJson(req)
+    ? refuse(415, 'worker_json_required', 'the worker accepts a POST only with Content-Type: application/json')
+    : null;
 
   return {
     check(req) {
+      if (req.headers.has('origin')) {
+        return refuse(403, 'worker_origin_refused', 'the worker API serves local tools only; a request with an Origin header comes from a web page');
+      }
       const { pathname } = new URL(req.url);
       if (req.method === 'GET' && pathname === '/health') return null;
       const sent = req.headers.get(WORKER_TOKEN_HEADER);
       if (sent !== null) {
         if (!expected) return refuse(503, 'worker_token_unavailable', `the worker has no token (${path} could not be created or read); see its log`);
         const got = Buffer.from(sent.trim());
-        if (got.length === expected.length && timingSafeEqual(got, expected)) return null;
+        if (got.length === expected.length && timingSafeEqual(got, expected)) return notJson(req);
         return refuse(401, 'worker_auth_failed', `wrong worker token. Callers read it from ${path}; it changes only when that file is deleted and the worker restarts, so restart this session or tool.`);
       }
-      if (o.mode === 'enforce' || alwaysEnforced(pathname)) {
-        return refuse(401, 'worker_auth_required', `this request carried no worker token (header ${WORKER_TOKEN_HEADER}, read from ${path}, owner-only). A session started before worker auth sends none: restart it.`);
-      }
       const key = `${req.method} ${pathname}`;
-      const t = now();
-      const row = tokenless.get(key) ?? { count: 0, last_at: 0, logged_at: -Infinity };
-      row.count++; row.last_at = t;
-      if (t - row.logged_at >= LOG_EVERY_MS) {
-        row.logged_at = t;
-        log(`[worker-auth] served a tokenless ${key} (warn mode). A session or tool started before worker auth sends no token: restart it. Set CAPTAIN_MEMO_WORKER_AUTH=enforce once \`captain-memo doctor\` shows none.`);
+      if (o.mode === 'enforce' || alwaysEnforced(pathname)) {
+        if (bump(refusedTokenless, key)) log(`[worker-auth] refused a tokenless ${key}. Its caller does not send the token from ${path}: restart the session or tool that makes it (run \`captain-memo doctor\`).`);
+        return refuse(401, 'worker_auth_required', `this request carried no worker token (header ${WORKER_TOKEN_HEADER}, read from ${path}, owner-only). A session started before worker auth sends none: restart it. A machine that reaches this worker through a tunnel needs a copy of that file at the same path.`);
       }
-      tokenless.set(key, row);
+      const bad = notJson(req);
+      if (bad) return bad;
+      if (bump(tokenless, key)) log(`[worker-auth] served a tokenless ${key} (CAPTAIN_MEMO_WORKER_AUTH=warn). Its caller does not send the token from ${path}: restart the session or tool that makes it, then remove the warn setting once \`captain-memo doctor\` shows none.`);
       return null;
     },
     report() {
-      const out: Record<string, TokenlessRow> = {};
-      for (const [k, v] of tokenless) out[k] = { count: v.count, last_at: v.last_at };
-      return { mode: o.mode, armed: !!expected, tokenless: out };
+      return { mode: o.mode, armed: !!expected, tokenless: rows(tokenless), refused: rows(refusedTokenless) };
     },
   };
 }

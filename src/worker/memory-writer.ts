@@ -1,7 +1,7 @@
 import { redactSecrets } from '../shared/redact-secrets.ts';
 import { createHash } from 'crypto';
 import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'fs';
-import { join, basename } from 'path';
+import { join, basename, isAbsolute, relative, resolve, sep } from 'path';
 import { z } from 'zod';
 import { claudeProjectsDir, projectSlugFromCwd } from '../shared/paths.ts';
 import type { IngestPipeline } from './ingest.ts';
@@ -106,6 +106,17 @@ const FILL_SYSTEM =
 return ONLY a JSON object: {"name","description","slug","type"}. name = short title;
 description = one line; slug = lowercase-dashed filename stem (no prefix, no extension);
 type = echo the given type.`;
+
+/** POST /remember's targetDirOverride is a folder named by the caller, and writeMemory writes there verbatim. Accept
+ *  only a folder resolveTargetDir could pick itself: the remember dir or a folder under claudeProjectsDir() (or a
+ *  subfolder of either), absolute, after `..` is resolved. */
+export function isMemoryTargetDir(dir: string, rememberDir: string): boolean {
+  if (!isAbsolute(dir)) return false;
+  return [rememberDir, claudeProjectsDir()].some((root) => {
+    const rel = relative(resolve(root), resolve(dir));
+    return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
+  });
+}
 
 export function resolveTargetDir(input: RememberInput, rememberDir: string): string {
   if (input.targetDirOverride) return input.targetDirOverride;

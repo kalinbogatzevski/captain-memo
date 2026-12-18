@@ -14,7 +14,7 @@ const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), 'cm-auth-')); dirs.push(d); return d; };
 const req = (method: string, path: string, token?: string) =>
-  new Request(`http://127.0.0.1${path}`, { method, headers: token === undefined ? {} : { [WORKER_TOKEN_HEADER]: token } });
+  new Request(`http://127.0.0.1${path}`, { method, headers: { ...(token === undefined ? {} : { [WORKER_TOKEN_HEADER]: token }), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) } });
 
 test('ensureWorkerToken: creates a 0600 random secret (and its dir), then returns the same one', () => {
   const p = join(scratch(), 'sub', 'worker.token');
@@ -47,10 +47,49 @@ test('clients: a missing or unreadable file means no header, never a throw', () 
   expect(workerAuthHeaders(p)).toEqual({});
 });
 
-test('workerAuthMode: enforce only when asked; anything else is warn', () => {
-  expect(workerAuthMode({})).toBe('warn');
+test('workerAuthMode: enforce by default; warn only when asked for by name', () => {
+  expect(workerAuthMode({})).toBe('enforce');
   expect(workerAuthMode({ CAPTAIN_MEMO_WORKER_AUTH: ' Enforce ' })).toBe('enforce');
-  expect(workerAuthMode({ CAPTAIN_MEMO_WORKER_AUTH: 'yes' })).toBe('warn');
+  expect(workerAuthMode({ CAPTAIN_MEMO_WORKER_AUTH: 'yes' })).toBe('enforce');
+  expect(workerAuthMode({ CAPTAIN_MEMO_WORKER_AUTH: ' Warn ' })).toBe('warn');
+});
+
+test('gate: a request with an Origin header (a web page) is refused on every route, in both modes, token or not', async () => {
+  for (const mode of ['warn', 'enforce'] as const) {
+    const g = makeWorkerAuthGate({ token: 's3cret', mode, log: () => {} });
+    for (const [method, path] of [['GET', '/health'], ['GET', '/stats'], ['POST', '/remember'], ['OPTIONS', '/session/send']] as const) {
+      const r = g.check(new Request(`http://127.0.0.1${path}`, { method, headers: { origin: 'https://evil.example', [WORKER_TOKEN_HEADER]: 's3cret', 'content-type': 'application/json' } }))!;
+      expect(r.status).toBe(403);
+      expect(((await r.json()) as { error: string }).error).toBe('worker_origin_refused');
+    }
+    expect(g.check(new Request('http://127.0.0.1/shutdown', { method: 'POST', headers: { origin: 'null' } }))!.status).toBe(403);
+  }
+});
+
+test('gate: a POST whose Content-Type is not application/json is refused (415) in both modes; JSON with a charset passes', () => {
+  const post = (ct: string | null, token?: string) => new Request('http://127.0.0.1/session/send', {
+    method: 'POST', body: '{}', headers: { ...(token ? { [WORKER_TOKEN_HEADER]: token } : {}), ...(ct === null ? {} : { 'content-type': ct }) },
+  });
+  for (const mode of ['warn', 'enforce'] as const) {
+    const g = makeWorkerAuthGate({ token: 's3cret', mode, log: () => {} });
+    for (const ct of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/jsonp']) {
+      expect(g.check(post(ct, 's3cret'))!.status).toBe(415);
+    }
+    expect(g.check(new Request('http://127.0.0.1/shutdown', { method: 'POST', headers: { [WORKER_TOKEN_HEADER]: 's3cret' } }))!.status).toBe(415);
+    expect(g.check(post('application/json', 's3cret'))).toBeNull();
+    expect(g.check(post('Application/JSON; charset=utf-8', 's3cret'))).toBeNull();
+    expect(g.check(req('GET', '/stats', 's3cret'))).toBeNull();
+  }
+  const warn = makeWorkerAuthGate({ token: 's3cret', mode: 'warn', log: () => {} });
+  expect(warn.check(post('text/plain'))!.status).toBe(415);         // tokenless in warn mode: refused, and not counted as served
+  expect(warn.report().tokenless).toEqual({});
+});
+
+test('gate: tokenless calls it refuses are reported per route (for doctor), apart from the ones warn mode served', () => {
+  let t = 5_000;
+  const g = makeWorkerAuthGate({ token: 's3cret', mode: 'enforce', log: () => {}, now: () => t });
+  g.check(req('GET', '/stats')); t += 1; g.check(req('GET', '/stats'));
+  expect(g.report()).toEqual({ mode: 'enforce', armed: true, tokenless: {}, refused: { 'GET /stats': { count: 2, last_at: 5_001 } } });
 });
 
 test('gate: /health is open; right token passes; wrong token is 401 in either mode', () => {
@@ -78,7 +117,7 @@ test('gate, warn mode: a tokenless call is served, counted and logged once an ho
   g.check(req('POST', '/worknote/set'));
   expect(lines).toHaveLength(3);
   const r = g.report();
-  expect(r).toEqual({ mode: 'warn', armed: true, tokenless: { 'POST /worknote/set': { count: 3, last_at: t }, 'GET /stats': { count: 1, last_at: 61_000 } } });
+  expect(r).toEqual({ mode: 'warn', armed: true, tokenless: { 'POST /worknote/set': { count: 3, last_at: t }, 'GET /stats': { count: 1, last_at: 61_000 } }, refused: {} });
 });
 
 test('gate, enforce mode: a tokenless call is 401 with a message that says what to do', async () => {
@@ -159,4 +198,14 @@ test('doctor verdict: missing file, loose perms, refused token, tokenless caller
   expect(live.status).toBe('WARN');
   expect(live.detail).toContain('POST /worknote/set x2');
   expect(workerAuthVerdict({ ...base, report: { mode: 'enforce', armed: true, tokenless: {} } }).status).toBe('PASS');
+  const ok = workerAuthVerdict({ ...base, report: { mode: 'enforce', armed: true, tokenless: {}, refused: { 'GET /stats': { count: 1, last_at: 1 } } } });
+  expect(ok.status).toBe('PASS');
+  expect(ok.detail).toContain('enforce');
+  const refused = workerAuthVerdict({ ...base, report: { mode: 'enforce', armed: true, tokenless: {}, refused: { 'POST /remember': { count: 3, last_at: 99_999_000 } } } });
+  expect(refused.status).toBe('WARN');
+  expect(refused.detail).toContain('POST /remember x3');
+  expect(refused.remedy).toContain('worker.token');
+  expect(refused.remedy).toContain('CAPTAIN_MEMO_WORKER_AUTH=warn');
+  expect(live.detail).toContain('warn mode');
+  expect(live.remedy).toContain('worker.token');
 });

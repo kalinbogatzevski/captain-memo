@@ -15,9 +15,14 @@ const opts = {
 let warn: WorkerHandle; let enforce: WorkerHandle;
 const procs: Array<{ kill: () => void }> = []; const dirs: string[] = [];
 beforeAll(async () => {
-  warn = await startWorker({ ...opts, port: 0 });
-  process.env.CAPTAIN_MEMO_WORKER_AUTH = 'enforce';
-  try { enforce = await startWorker({ ...opts, port: 0 }); } finally { delete process.env.CAPTAIN_MEMO_WORKER_AUTH; }
+  // The preload sets the warn hatch for the whole suite; the enforce worker runs on the DEFAULT (variable unset).
+  const prev = process.env.CAPTAIN_MEMO_WORKER_AUTH;
+  try {
+    process.env.CAPTAIN_MEMO_WORKER_AUTH = 'warn';
+    warn = await startWorker({ ...opts, port: 0 });
+    delete process.env.CAPTAIN_MEMO_WORKER_AUTH;
+    enforce = await startWorker({ ...opts, port: 0 });
+  } finally { if (prev === undefined) delete process.env.CAPTAIN_MEMO_WORKER_AUTH; else process.env.CAPTAIN_MEMO_WORKER_AUTH = prev; }
   await fetch(`http://localhost:${warn.port}/homework/list`, { headers: workerAuthHeaders() });   // absorb the slow first request
 }, 30_000);
 afterAll(async () => {
@@ -50,11 +55,21 @@ test('inline worker: tokenless is served in warn mode and refused in enforce mod
   expect((await fetch(`http://localhost:${enforce.port}/stats`)).status).toBe(401);
 });
 
+test('inline worker: a web page cannot reach it (Origin refused, non-JSON POST refused), in either mode', async () => {
+  for (const port of [warn.port, enforce.port]) {
+    expect((await fetch(`http://localhost:${port}/health`, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
+    const page = await fetch(`http://localhost:${port}/remember`, { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'text/plain' }, body: '{"body":"x","type":"decision"}' });
+    expect(page.status).toBe(403);
+    const plain = await fetch(`http://localhost:${port}/homework/add`, { method: 'POST', headers: workerAuthHeaders(), body: JSON.stringify({ text: 'auth probe', by: 'test' }) });   // Bun sends text/plain for a string body
+    expect(plain.status).toBe(415);
+  }
+});
+
 test('threaded worker: creates CONFIG_DIR/worker.token 0600, gates on main, reports tokenless callers in /stats', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cm-auth-thr-')); dirs.push(dir);
   const s = Bun.serve({ port: 0, fetch: () => new Response('') }); const port = s.port ?? 0; s.stop(true);
   const proc = Bun.spawn(['bun', fileURLToPath(new URL('../../src/worker/index.ts', import.meta.url))], {
-    env: { ...process.env, CAPTAIN_MEMO_WORKER_THREADED: '1', CAPTAIN_MEMO_SKIP_EMBED: '1', CAPTAIN_MEMO_SUMMARIZER_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: '',
+    env: { ...process.env, CAPTAIN_MEMO_WORKER_THREADED: '1', CAPTAIN_MEMO_WORKER_AUTH: 'warn', CAPTAIN_MEMO_SKIP_EMBED: '1', CAPTAIN_MEMO_SUMMARIZER_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: '',
       CAPTAIN_MEMO_DATA_DIR: dir, CAPTAIN_MEMO_CONFIG_DIR: dir, CAPTAIN_MEMO_WORKER_PORT: String(port) },
     stdout: 'ignore', stderr: 'ignore',
   });
@@ -76,4 +91,7 @@ test('threaded worker: creates CONFIG_DIR/worker.token 0600, gates on main, repo
   expect(stats.worker_auth.armed).toBe(true);
   expect(stats.worker_auth.tokenless['GET /stats']!.count).toBe(1);
   expect(stats.worker_auth.tokenless['GET /health']).toBeUndefined();
+  expect((await fetch(`${base}/stats`, { headers: { ...auth, origin: 'http://localhost:3000' } })).status).toBe(403);
+  expect((await fetch(`${base}/shutdown`, { method: 'POST', headers: { ...auth, 'content-type': 'text/plain' }, body: '{}' })).status).toBe(415);
+  expect((await fetch(`${base}/health`)).status).toBe(200);   // neither refusal stopped it
 }, 40_000);

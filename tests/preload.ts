@@ -50,6 +50,9 @@ delete process.env.VIBE_HOME;
 // outside the scratch home: a suite run from a session started as `CLAUDE_CONFIG_DIR=~/.claude-b claude` had every worker's first
 // /stats cold-scan that account's REAL transcripts (3.6 GB here) and time out (5 tests, 2026-12-08). A test that wants one sets its own.
 delete process.env.CLAUDE_CONFIG_DIR;
+// Worker auth defaults to enforce, but ~100 suites call a test worker with a bare fetch and no token. They run under the
+// explicit warn hatch; tests/{unit,integration}/worker-auth.test.ts set the mode themselves and cover the default.
+process.env.CAPTAIN_MEMO_WORKER_AUTH = 'warn';
 
 const scratchOs = { ...os, homedir: () => home };
 mock.module('os', () => ({ ...scratchOs, default: scratchOs }));

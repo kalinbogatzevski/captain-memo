@@ -119,7 +119,7 @@ export async function consolidateCommand(args: string[]): Promise<number> {
     // A forced pass is a whole-corpus scan plus, for themes, a model call per cluster. Bun's
     // default fetch timeout cut this off long before the worker finished and reported the
     // connection as unreachable — which reads as "the worker is down" when it is mid-work.
-    res = await fetch(url, { method: 'POST', headers: workerAuthHeaders(), signal: AbortSignal.timeout(30_000) });
+    res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...workerAuthHeaders() }, body: '{}', signal: AbortSignal.timeout(30_000) });
   } catch (err) {
     // Name the failure. "Unreachable" swallowed a timeout and a connection reset alike, which
     // sent me looking for a dead worker that was in fact mid-pass.

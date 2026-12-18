@@ -18,7 +18,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { VectorStore, cosineFromL2, INCREMENTAL_VACUUM_MAX_PAGES, INCREMENTAL_VACUUM_RESERVE_PAGES } from './vector-store.ts';
 import { HybridSearcher } from './search.ts';
 import { IngestPipeline, isUnembeddableChunk } from './ingest.ts';
-import { writeMemory, type WriteMemoryDeps, type RememberInput } from './memory-writer.ts';
+import { writeMemory, isMemoryTargetDir, type WriteMemoryDeps, type RememberInput } from './memory-writer.ts';
 import { discoverMemoryGlobs } from '../shared/ai-memory-sources.ts';
 import { FileWatcher } from './watcher.ts';
 import { discoverSkillGlobs, resolveSkillWatchSetting } from '../shared/ai-skill-sources.ts';
@@ -3759,6 +3759,9 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
           // deterministic frontmatter fallback (name=first line, description=truncated body).
           ...(summarizerTransport !== undefined && { generate: summarizerTransport }),
         } as WriteMemoryDeps;
+        if (d.targetDirOverride !== undefined && !isMemoryTargetDir(d.targetDirOverride, deps.rememberDir)) {
+          return Response.json({ error: 'invalid_target_dir', detail: 'targetDirOverride must be an absolute folder inside the remember dir or ~/.claude/projects' }, { status: 400 });
+        }
 
         const input: RememberInput = {
           body: d.body,
