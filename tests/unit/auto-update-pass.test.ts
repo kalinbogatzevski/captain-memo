@@ -118,6 +118,30 @@ test('a dirty tree is reported as blocked and the worker is left alone', async (
   expect(restarts).toEqual([]);
 });
 
+// #1845: the rollback resets only a clean checkout still on the release just landed.
+for (const [why, routes] of [
+  ['HEAD moved since the update', { 'git rev-parse HEAD': ok('moved1\n') }],
+  ['a tracked file was edited since the update', { 'git status --porcelain': ok(' M src/x.ts\n') }],
+] as const) {
+  test(`refused rollback (${why}): nothing is reset, the old worker is still restarted and the release still skipped`, async () => {
+    // HEAD reads abc123 up to and including the read right after the update; the rollback's own reads get the route.
+    const base = scriptPort(NEWER).port;
+    const calls: string[] = [];
+    let heads = 0;
+    const port: UpdaterPort = { ...base, run: (argv, cwd, t) => {
+      const key = argv.join(' '); calls.push(key);
+      if (key === 'git rev-parse HEAD' && ++heads > 2 && 'git rev-parse HEAD' in routes) return routes['git rev-parse HEAD' as keyof typeof routes];
+      if (key.startsWith('git status --porcelain') && heads > 2 && 'git status --porcelain' in routes) return routes['git status --porcelain' as keyof typeof routes];
+      return base.run(argv, cwd, t);
+    } };
+    const out = await runAutoUpdatePass(deps(port, { newBoots: false, oldBoots: true }));
+    expect(out).toMatchObject({ kind: 'rolled-back', rolled: false });
+    expect(calls.some((c) => c.startsWith('git reset --hard'))).toBe(false);
+    expect(restarts).toEqual([true, false]);
+    expect(readFileSync(SKIPPED_RELEASE_FILE, 'utf-8').trim()).toBe('0.99.0');
+  });
+}
+
 test('a failed fetch counts as a failure so the next check backs off', async () => {
   const { port } = scriptPort({ ...ORIGIN, 'git fetch': FAIL, 'git ls-remote': FAIL });
   expect(await runAutoUpdatePass(deps(port))).toEqual({ kind: 'none' });

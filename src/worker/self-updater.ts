@@ -200,6 +200,20 @@ export function installDeps(port: UpdaterPort, installDir: string, bunPath: stri
   return port.run([bunPath, 'install'], installDir, 300_000);
 }
 
+/** Why the checkout may NOT be hard-reset after a failed boot, or null when it may: it must still be on `releaseSha` (the
+ *  commit the update just landed), with no uncommitted change to a tracked file (plugin/dist is restored first, as the
+ *  update's own gate does). A checkout a person moved or edited since the update is never reset out from under them (#1845). */
+export function rollbackRefusal(port: UpdaterPort, installDir: string, releaseSha: string): string | null {
+  if (!releaseSha) return 'HEAD was unreadable right after the update';
+  const head = port.run(['git', 'rev-parse', 'HEAD'], installDir);
+  if (head.code !== 0 || head.stdout.trim() !== releaseSha) return `HEAD is not the release just landed ${releaseSha.slice(0, 12)}: the checkout was changed since the update`;
+  resetBuildOutput(port, installDir);
+  const status = port.run(['git', 'status', '--porcelain', '--untracked-files=no'], installDir);
+  if (status.code !== 0) return 'git status failed';
+  if (status.stdout.trim().length > 0) return 'the checkout has uncommitted changes';
+  return null;
+}
+
 /** Roll the checkout back to `sha` (the pre-update HEAD) after a failed boot. Hard reset — the tree was
  *  clean before we touched it (the clean-tree gate guaranteed that), so nothing of the user's is lost.
  *  Reinstalls old deps too, since the failed update's `bun install` may have changed node_modules. */

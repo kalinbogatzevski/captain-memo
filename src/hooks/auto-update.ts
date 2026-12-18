@@ -10,7 +10,7 @@ import { join } from 'path';
 import { DATA_DIR, DEFAULT_WORKER_PORT } from '../shared/paths.ts';
 import { VERSION } from '../shared/version.ts';
 import { compareSemver } from '../shared/self-update.ts';
-import { runAutoUpdate, rollbackTo, isUpdateCheckDue, updateCheckIntervalFromEnv, nextUpdateCheckDelayMs, formatUpdateStamp, parseUpdateStamp, type ApplyResult, type UpdaterPort } from '../worker/self-updater.ts';
+import { runAutoUpdate, rollbackTo, rollbackRefusal, isUpdateCheckDue, updateCheckIntervalFromEnv, nextUpdateCheckDelayMs, formatUpdateStamp, parseUpdateStamp, type ApplyResult, type UpdaterPort } from '../worker/self-updater.ts';
 import { markTransition, clearTransition } from '../shared/worker-transition.ts';
 import { restartWorker } from '../shared/worker-control.ts';
 import { acquireHealLock, releaseHealLock } from '../shared/worker-heal-lock.ts';
@@ -170,6 +170,10 @@ export async function runAutoUpdatePass(o: AutoUpdateOptions): Promise<AutoUpdat
       const skipped = readSkippedRelease();
       const res = runAutoUpdate(port, installDir, skipped && compareSemver(skipped, version) > 0 ? skipped : version, process.execPath);
       if (res) res.from = version;
+      // The commit just landed: a rollback resets only a checkout still on it (rollbackRefusal). The heal lock held for this
+      // whole pass is the only updater lock in this build, so no other updater can move the clone meanwhile.
+      const head = res?.ok ? port.run(['git', 'rev-parse', 'HEAD'], installDir) : null;
+      const releaseSha = head?.code === 0 ? head.stdout.trim() : '';
       writeStamp(fetchFailed ? stamp.failures + 1 : 0);
       if (res?.ok) {
         const wport = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
@@ -189,12 +193,13 @@ export async function runAutoUpdatePass(o: AutoUpdateOptions): Promise<AutoUpdat
         // New code didn't boot (bad deps / crash-loop). Roll the checkout back to the prior sha and restart the OLD,
         // known-good code rather than strand the worker dead, and do not try this release again.
         const failed = await readInstance(wport);
-        const rolled = res.priorSha ? rollbackTo(port, installDir, res.priorSha, process.execPath) : false;
+        const refused = res.priorSha ? rollbackRefusal(port, installDir, releaseSha) : null;
+        const rolled = res.priorSha && !refused ? rollbackTo(port, installDir, res.priorSha, process.execPath) : false;
         if (res.to) { try { writeFileSync(SKIPPED_RELEASE_FILE, res.to + '\n'); } catch { /* best-effort: it is tried again next check */ } }
         markTransition({ phase: 'updating', to: res.from });   // rolling BACK to the known-good version
         await restart(false);
         if (!(await awaitNewProcess(failed, wport, readInstance, o))) { clearTransition(); wroteTransition = false; }   // nothing is coming back — stop shielding it
-        logHookError(o.event, new Error(`auto-update to ${res.to} failed to boot; rolled back=${rolled}`));
+        logHookError(o.event, new Error(`auto-update to ${res.to} failed to boot; rolled back=${rolled}${refused ? ` (refused: ${refused})` : ''}`));
         return { kind: 'rolled-back', res, rolled };
       }
       if (res && !res.ok) {
