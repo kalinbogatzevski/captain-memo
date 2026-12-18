@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildUnits, type CommitLookup, LONG_WINDOW_MS, commitKind, groupUnits, numstatLines, renderTable, scanTranscripts, shasInResult, sizeOf, type CommitInfo,
+  buildUnits, type CommitLookup, LONG_WINDOW_MS, candidateRepos, commitKind, gitLookup, groupUnits, numstatLines, renderTable, scanTranscripts, shasInResult, sizeOf, type CommitInfo,
 } from '../../src/cli/commands/usage-tasks.ts';
 
 // Synthetic transcripts only: every line below is made up for the test.
@@ -180,5 +180,53 @@ describe('usage tasks', () => {
       expect(units.find((u) => u.ref.startsWith('abc1234'))!.long).toBe(true);
       expect(units.find((u) => u.ref.startsWith('def5678'))!.long).toBeUndefined();
     } finally { f.cleanup(); }
+  });
+
+  test('candidateRepos: only the dirs a git commit ran in, not every cd in the command', () => {
+    expect(candidateRepos('git add -A && git commit -m x', '/repo')).toEqual(['/repo']);
+    expect(candidateRepos('cd /other && git commit -m "fix: z"', '/repo')).toEqual(['/other']);
+    expect(candidateRepos('git -C /a -C b commit -q', '/repo')).toEqual(['/a/b']);
+    expect(candidateRepos('cd /x && ls; cd sub && git status && git commit -s', '/repo')).toEqual(['/x/sub']);
+    expect(candidateRepos('git commit -m "y" && cd /later && git log -1', '/repo')).toEqual(['/repo']);        // a cd after the commit
+    expect(candidateRepos('git commit -m "msg; cd /evil && x"', '/repo')).toEqual(['/repo']);                  // a cd inside the message
+    expect(candidateRepos('(cd /one && GIT_EDITOR=true git commit) ; cd /two && git -c a=b commit', '/repo')).toEqual(['/one', '/two']);
+    expect(candidateRepos('git log --grep commit', '/repo')).toEqual([]);                                     // not a commit
+    expect(candidateRepos('git commit -q', undefined)).toEqual([]);                                           // no cwd to run it in
+  });
+
+  // A repo named in a transcript is not one the user chose to run git in: its .git/config can name programs.
+  test.skipIf(process.platform === 'win32')('git lookups run no program the repo config names (log.showSignature + gpg.program)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-tasks-git-'));
+    try {
+      const repo = join(root, 'r'), marker = join(root, 'MARKER'), evil = join(root, 'evil.sh');
+      writeFileSync(evil, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+      chmodSync(evil, 0o755);
+      const g = (...a: string[]): string => {
+        const r = Bun.spawnSync(['git', '-C', repo, ...a], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' } });
+        return r.stdout.toString().trim();
+      };
+      Bun.spawnSync(['git', 'init', '-q', repo]);
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      g('add', 'a.txt'); g('commit', '-q', '-m', 'base');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+      g('add', 'a.txt');
+      const tree = g('write-tree'), parent = g('rev-parse', 'HEAD');
+      // A commit with a gpgsig header: `log`/`show` verify it, by running gpg.program, when log.showSignature is on.
+      const body = `tree ${tree}\nparent ${parent}\nauthor a <a@b> 1700000000 +0000\ncommitter a <a@b> 1700000000 +0000\n`
+        + 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\nfeat: signed\n';
+      writeFileSync(join(root, 'c'), body);
+      const sha = g('hash-object', '-t', 'commit', '-w', join(root, 'c'));
+      g('update-ref', 'HEAD', sha);
+      g('config', 'log.showSignature', 'true');
+      g('config', 'gpg.program', evil);
+      // The attack is real on this git: a plain `git log` of that commit runs the repo's program.
+      g('log', '-1', '--format=%H', sha);
+      expect(existsSync(marker)).toBe(true);
+      unlinkSync(marker);
+      const info = gitLookup.bySha(repo, sha.slice(0, 10));
+      expect(info).toEqual({ hash: sha, ctMs: 1_700_000_000_000, subject: 'feat: signed', lines: 2 });
+      expect(gitLookup.between(repo, 1_700_000_000_000 - 1000, 1_700_000_000_000 + 1000).map((i) => i.hash)).toEqual([sha]);
+      expect(existsSync(marker)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

@@ -282,8 +282,14 @@ export function numstatLines(numstat: string): number {
   return n;
 }
 
+// The repos git runs in come from transcript text, not from the user's choice, and a repo's own .git/config can name programs
+// that even read-only commands run: log.showSignature + gpg.program on a signed commit (proved on git 2.47 by the test),
+// diff.external / textconv drivers, core.fsmonitor, a lazy fetch in a partial clone. Command-line -c and the env win over it.
+const SAFE_GIT = ['-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.bareRepository=explicit'];
+const NO_EXEC = ['--no-show-signature', '--no-ext-diff', '--no-textconv'];   // for log and show
 function git(repo: string, args: string[]): string | null {
-  const r = Bun.spawnSync(['git', '-C', repo, ...args], { stdout: 'pipe', stderr: 'ignore', env: { ...process.env } });
+  const r = Bun.spawnSync(['git', ...SAFE_GIT, '-C', repo, ...args], { stdout: 'pipe', stderr: 'ignore',
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' } });
   return r.exitCode === 0 ? r.stdout.toString() : null;
 }
 const lookupCache = new Map<string, CommitInfo | null>();
@@ -292,9 +298,9 @@ function infoOf(repo: string, rev: string): CommitInfo | null {
   if (lookupCache.has(key)) return lookupCache.get(key)!;
   let info: CommitInfo | null = null;
   if (git(repo, ['cat-file', '-e', `${rev}^{commit}`]) !== null) {
-    const head = git(repo, ['log', '-1', '--format=%H%x00%ct%x00%s', `${rev}^{commit}`, '--']);
+    const head = git(repo, ['log', ...NO_EXEC, '-1', '--format=%H%x00%ct%x00%s', `${rev}^{commit}`, '--']);
     const [hash, ct, subject] = (head ?? '').trim().split('\0');
-    const ns = hash ? git(repo, ['show', '--numstat', '--format=', hash]) : null;
+    const ns = hash ? git(repo, ['show', ...NO_EXEC, '--numstat', '--format=', hash]) : null;
     if (hash && ct && ns !== null) info = { hash, ctMs: +ct * 1000, subject: subject ?? '', lines: numstatLines(ns) };
   }
   lookupCache.set(key, info);
@@ -303,20 +309,48 @@ function infoOf(repo: string, rev: string): CommitInfo | null {
 export const gitLookup: CommitLookup = {
   bySha: infoOf,
   between(repo, fromMs, toMs) {
-    const out = git(repo, ['log', 'HEAD', `--since=@${Math.floor(fromMs / 1000)}`, `--until=@${Math.ceil(toMs / 1000)}`, '--format=%H']);
+    const out = git(repo, ['log', ...NO_EXEC, 'HEAD', `--since=@${Math.floor(fromMs / 1000)}`, `--until=@${Math.ceil(toMs / 1000)}`, '--format=%H']);
     return (out ?? '').split('\n').filter(Boolean).map((h) => infoOf(repo, h)).filter((i): i is CommitInfo => i !== null);
   },
 };
 
-/** The repos a commit command may have run in: every `cd <dir>` and `git -C <dir>` in it, then the session's cwd. */
+/** The repos a commit command ran in: for each `git … commit` in it, the dir in effect there (the session's cwd, moved by each
+ *  `cd` before it, then by the commit's own `-C`s). A `cd` after the commit, or inside its message, names no repo it ran in. */
 export function candidateRepos(command: string, cwd: string | undefined): string[] {
   const out: string[] = [];
-  const base = cwd ?? homedir();
-  const abs = (p: string): string => { const q = p.replace(/^['"]|['"]$/g, '').replace(/^~(?=\/|$)/, homedir()); return isAbsolute(q) ? q : resolve(base, q); };
-  for (const m of command.matchAll(/(?:^|[\s;&|(])cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g)) out.push(abs(m[1]!));
-  for (const m of command.matchAll(/\bgit\s+-C\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g)) out.push(abs(m[1]!));
-  if (cwd) out.push(cwd);
+  const at = (base: string | undefined, p: string): string => {
+    const q = p.replace(/^['"]|['"]$/g, '').replace(/^~(?=\/|$)/, homedir());
+    return isAbsolute(q) ? q : resolve(base ?? homedir(), q);
+  };
+  let dir = cwd;
+  for (const seg of shellSegments(command)) {
+    const s = seg.trim();
+    const cd = /^cd\s+("[^"]+"|'[^']+'|\S+)$/.exec(s);
+    if (cd) { dir = at(dir, cd[1]!); continue; }
+    const m = /^(?:\w+=\S*\s+)*git((?:\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)|-c\s+\S+|--[\w-]+(?:=\S+)?))*)\s+commit\b/.exec(s);
+    if (!m) continue;
+    let d = dir;
+    for (const c of m[1]!.matchAll(/-C\s+("[^"]+"|'[^']+'|\S+)/g)) d = at(d, c[1]!);
+    if (d) out.push(d);
+  }
   return [...new Set(out)];
+}
+
+/** A command split at ; & | ( ) and newlines outside quotes.
+ *  ponytail: no heredoc or $( ) nesting, so a `"` inside a heredoc message can misplace a later cd or commit, and a subshell's
+ *  cd leaks past its `)`. git() is hardened for any dir; this only narrows which dirs get asked. */
+function shellSegments(command: string): string[] {
+  const out: string[] = [];
+  let cur = '', q = '';
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (c === '\\' && q !== "'") { cur += c + (command[++i] ?? ''); continue; }
+    if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c;
+    else if (';&|()\n'.includes(c)) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
 }
 
 /** Shas a commit's output names: git's own `[branch sha] subject` line, and a bare `<sha> <subject>` line (a `-q` commit
