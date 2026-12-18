@@ -359,9 +359,8 @@ export interface Notes { commit_by_sha: number; commit_by_window: number; homewo
 // A commit's committer time must fall inside its tool call (with slack for clock and hook time): a `git log` printed after a
 // commit lists older commits too, and those are not this call's work.
 const COMMIT_SLACK_MS = 120_000, QUIET_SLACK_MS = 5_000;
-// A window longer than this is not one task's cost but a long-lived session's idle-and-chat time: commit de19e80 (12 Dec)
-// carried 2 days of an always-on NOC session, $85, and alone moved its group's p75. Such units are listed (`long` in --units)
-// and counted per group, but left out of the medians and p75 (BOSS decision, 12 Dec 2026).
+// A window longer than this is a long-lived session's idle-and-chat time, not one task's cost: one such unit alone can move
+// its group's p75. Such units are listed (`long` in --units) and counted per group, but left out of the medians and p75.
 export const LONG_WINDOW_MS = 6 * 3_600_000;
 
 export function buildUnits(scan: Scan, lookup: CommitLookup, topics: ReadonlyMap<string, string[]>): { units: Unit[]; skipped: Skipped; notes: Notes } {

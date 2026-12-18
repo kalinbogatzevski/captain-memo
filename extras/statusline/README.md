@@ -168,8 +168,8 @@ your home folder, so keep the account dirs there.
 in the background at most once a minute and the line uses the cached value, so a slow or
 stopped worker never delays a render (the segment is simply missing). The script sends the
 worker token, read from `$CAPTAIN_MEMO_CONFIG_DIR/worker.token`, default
-`~/.config/captain-memo/worker.token`; the worker requires it when
-`CAPTAIN_MEMO_WORKER_AUTH=enforce`, and refuses a wrong token in any mode. On Windows the worker keeps its token under
+`~/.config/captain-memo/worker.token`; the worker requires it (unless
+`CAPTAIN_MEMO_WORKER_AUTH=warn`), and refuses a wrong token in any mode. On Windows the worker keeps its token under
 `%APPDATA%\captain-memo`, which the script does not look in: set `CAPTAIN_MEMO_CONFIG_DIR` to that
 folder (untested). The port is `CAPTAIN_MEMO_WORKER_PORT` (default 39888).
 The token goes to `curl` on stdin, never on its command line.
