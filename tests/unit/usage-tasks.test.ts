@@ -51,6 +51,18 @@ const bySha = (repo: string, sha: string): CommitInfo | null =>
   : null;
 const lookup = { bySha, between: (): CommitInfo[] => [] };
 
+// Plain git with no global or system config: the control runs, and the repos the git tests build.
+const GIT_ENV: Record<string, string | undefined> = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' };
+delete GIT_ENV.GIT_NO_LAZY_FETCH; delete GIT_ENV.GIT_ALLOW_PROTOCOL;
+const gitIn = (repo: string, ...a: string[]): string =>
+  Bun.spawnSync(['git', '-C', repo, ...a], { stdout: 'pipe', stderr: 'pipe', env: GIT_ENV }).stdout.toString().trim();
+function evilScript(root: string): { evil: string; marker: string } {
+  const marker = join(root, 'MARKER'), evil = join(root, 'evil.sh');
+  writeFileSync(evil, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+  chmodSync(evil, 0o755);
+  return { evil, marker };
+}
+
 describe('usage tasks', () => {
   test('scan dedupes streamed turns, includes subagent and workflow agents, skips journal.jsonl', () => {
     const f = fixture();
@@ -190,22 +202,31 @@ describe('usage tasks', () => {
     expect(candidateRepos('git commit -m "y" && cd /later && git log -1', '/repo')).toEqual(['/repo']);        // a cd after the commit
     expect(candidateRepos('git commit -m "msg; cd /evil && x"', '/repo')).toEqual(['/repo']);                  // a cd inside the message
     expect(candidateRepos('(cd /one && GIT_EDITOR=true git commit) ; cd /two && git -c a=b commit', '/repo')).toEqual(['/one', '/two', '/repo']);
-    expect(candidateRepos('cd /x && git log --grep commit', undefined)).toEqual([]);                          // not a commit
+    expect(candidateRepos('git log --grep commit', undefined)).toEqual([]);                                   // no dir to ask
     expect(candidateRepos('git commit -q', undefined)).toEqual([]);                                           // no cwd to run it in
+  });
+
+  test('candidateRepos: a cd before the commit is kept whatever form the commit takes', () => {
+    const forms = ['timeout 60 git commit', 'sudo git commit', 'env FOO=1 git commit', 'command git commit', 'time git commit',
+      '{ git commit; }', 'if true; then git commit; else git commit --amend; fi', 'for f in x; do git commit; done', '! git commit',
+      'git -c user.name="A B" commit', 'GIT_AUTHOR_NAME="A B" git commit', 'timeout -k 5 60 git commit',
+      'commit() { for f in x; do git commit "$@"; done; }; commit -m x', '\\\ngit commit -s -q -F -'];
+    for (const f of forms) expect([f, candidateRepos(`cd /a && ${f}`, '/cwd')]).toEqual([f, ['/a', '/cwd']]);
+    expect(candidateRepos('cd /a 2>/dev/null && git commit', '/cwd')).toEqual(['/a', '/cwd']);
+    expect(candidateRepos('cd /a\\ b && git commit', '/cwd')).toEqual(['/a b', '/cwd']);
+    expect(candidateRepos('GIT_AUTHOR_NAME="A B" git -C /a commit', '/cwd')).toEqual(['/a', '/cwd']);
+    expect(candidateRepos('git -c user.name="A B" -C "/a b"/c commit', '/cwd')).toEqual(['/a b/c', '/cwd']);   // read, not the fallback
+    expect(candidateRepos("bash -c 'cd /a && git commit'", '/cwd')).toEqual(['/a', '/cwd']);
+    expect(candidateRepos('cd /x && git log --grep commit', '/cwd')).toEqual(['/x', '/cwd']);   // unread form: the dir is asked, git verifies
   });
 
   // A repo named in a transcript is not one the user chose to run git in: its .git/config can name programs.
   test.skipIf(process.platform === 'win32')('git lookups run no program the repo config names (log.showSignature + gpg.program)', () => {
     const root = mkdtempSync(join(tmpdir(), 'usage-tasks-git-'));
     try {
-      const repo = join(root, 'r'), marker = join(root, 'MARKER'), evil = join(root, 'evil.sh');
-      writeFileSync(evil, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
-      chmodSync(evil, 0o755);
-      const g = (...a: string[]): string => {
-        const r = Bun.spawnSync(['git', '-C', repo, ...a], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' } });
-        return r.stdout.toString().trim();
-      };
-      Bun.spawnSync(['git', 'init', '-q', repo], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+      const repo = join(root, 'r'), { evil, marker } = evilScript(root);
+      const g = (...a: string[]): string => gitIn(repo, ...a);
+      gitIn(root, 'init', '-q', repo);
       writeFileSync(join(repo, 'a.txt'), 'one\n');
       g('add', 'a.txt'); g('commit', '-q', '-m', 'base');
       writeFileSync(join(repo, 'a.txt'), 'one\ntwo\nthree\n');
@@ -227,6 +248,37 @@ describe('usage tasks', () => {
       expect(info).toEqual({ hash: sha, ctMs: 1_700_000_000_000, subject: 'feat: signed', lines: 2 });
       expect(gitLookup.between(repo, 1_700_000_000_000 - 1000, 1_700_000_000_000 + 1000).map((i) => i.hash)).toEqual([sha]);
       expect(existsSync(marker)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  // A partial clone fetches a missing object from its promisor remote, running that remote's uploadpack: a sha from tool output
+  // that the repo lacks would do it.
+  test.skipIf(process.platform === 'win32')('git lookups do not lazy-fetch from a promisor remote', () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-tasks-git-'));
+    try {
+      const src = join(root, 'src'), repo = join(root, 'p'), { evil, marker } = evilScript(root);
+      gitIn(root, 'init', '-q', src);
+      gitIn(src, 'commit', '-q', '--allow-empty', '-m', 'base');
+      gitIn(root, 'init', '-q', repo);
+      for (const [k, v] of [['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin'], ['remote.origin.url', src],
+        ['remote.origin.promisor', 'true'], ['remote.origin.uploadpack', evil]]) gitIn(repo, 'config', k!, v!);
+      const missing = '2'.repeat(40);
+      gitIn(repo, 'cat-file', '-e', `${missing}^{commit}`);   // the attack is real on this git
+      expect(existsSync(marker)).toBe(true);
+      unlinkSync(marker);
+      expect(gitLookup.bySha(repo, missing)).toBeNull();
+      expect(existsSync(marker)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test.skipIf(process.platform === 'win32')('a bare repo (a worktree hub) is looked up like any other', () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-tasks-git-'));
+    try {
+      const src = join(root, 'src'), hub = join(root, 'hub.git');
+      gitIn(root, 'init', '-q', src);
+      gitIn(src, 'commit', '-q', '--allow-empty', '-m', 'feat: in hub');
+      gitIn(root, 'clone', '-q', '--bare', src, hub);
+      const sha = gitIn(src, 'rev-parse', 'HEAD');
+      expect(gitLookup.bySha(hub, sha)?.subject).toBe('feat: in hub');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

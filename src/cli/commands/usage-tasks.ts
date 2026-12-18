@@ -284,11 +284,13 @@ export function numstatLines(numstat: string): number {
 
 // The repos git runs in come from transcript text, not from the user's choice, and a repo's own .git/config can name programs
 // that even read-only commands run: log.showSignature + gpg.program on a signed commit (proved on git 2.47 by the test),
-// diff.external / textconv drivers, core.fsmonitor, a lazy fetch in a partial clone. Command-line -c and the env win over it.
-const SAFE_GIT = ['-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.bareRepository=explicit'];
+// diff.external / textconv drivers, core.fsmonitor, a lazy fetch in a partial clone (proved too). Command-line -c and the env
+// win over it. Known limit: with no lazy fetch, a commit whose parent blob or tree a blobless/treeless clone lacks is not found.
+// A bare repo is allowed: worktree hubs are bare, and the overrides above cover its config as they cover any .git/config.
+const SAFE_GIT = ['-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
 const NO_EXEC = ['--no-show-signature', '--no-ext-diff', '--no-textconv'];   // for log and show
 function git(repo: string, args: string[]): string | null {
-  const r = Bun.spawnSync(['git', ...SAFE_GIT, '-C', repo, ...args], { stdout: 'pipe', stderr: 'ignore',
+  const r = Bun.spawnSync(['git', ...SAFE_GIT, '-C', repo, ...args], { stdout: 'pipe', stderr: 'ignore', timeout: 15_000,
     env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' } });
   return r.exitCode === 0 ? r.stdout.toString() : null;
 }
@@ -315,24 +317,37 @@ export const gitLookup: CommitLookup = {
 };
 
 /** The repos a commit command ran in: for each `git … commit` in it, the dir in effect there (the session's cwd, moved by each
- *  `cd` before it, then by the commit's own `-C`s), then the cwd. A `cd` after the commit, or inside its message, is not asked. */
+ *  `cd` before it, then by the commit's own `-C`s), then the cwd. A `cd` after the commit, or inside its message, is not asked.
+ *  A commit in a form COMMIT_RE does not read (`timeout -k 5 60 git commit`, `xargs git commit`) still gets the dir in effect at
+ *  the first segment that names git and commit, so an earlier `cd` is never lost; git verifies the sha there. */
+const ARG = String.raw`(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])+`;   // one shell word
+const CD_RE = new RegExp(String.raw`^cd\s+(${ARG})(?:\s+\d*[<>]&?\S*)*$`);
+const SH_C_RE = /^(?:ba|z)?sh\s+-\w*c\w*\s+('[^']*'|"[^"]*")$/;
+const COMMIT_RE = new RegExp(String.raw`^(?:(?:then|else|elif|do|!|\{|time|command|exec|nohup|sudo|env|timeout\s+\S+|\w+=(?:${ARG})?)\s+)*`
+  + String.raw`git((?:\s+(?:-C\s+(?:${ARG})|-c\s+(?:${ARG})|--[\w-]+(?:=\S+)?))*)\s+commit\b`);
 export function candidateRepos(command: string, cwd: string | undefined): string[] {
   const out: string[] = [];
+  let loose: string | undefined;
   const at = (base: string | undefined, p: string): string => {
-    const q = p.replace(/^['"]|['"]$/g, '').replace(/^~(?=\/|$)/, homedir());
+    const q = p.replace(/"([^"]*)"|'([^']*)'|\\(.)/g, (_, a, b, c) => a ?? b ?? c).replace(/^~(?=\/|$)/, homedir());
     return isAbsolute(q) ? q : resolve(base ?? homedir(), q);
   };
-  let dir = cwd;
-  for (const seg of shellSegments(command)) {
-    const s = seg.trim();
-    const cd = /^cd\s+("[^"]+"|'[^']+'|\S+)$/.exec(s);
-    if (cd) { dir = at(dir, cd[1]!); continue; }
-    const m = /^(?:\w+=\S*\s+)*git((?:\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)|-c\s+\S+|--[\w-]+(?:=\S+)?))*)\s+commit\b/.exec(s);
-    if (!m) continue;
-    let d = dir;
-    for (const c of m[1]!.matchAll(/-C\s+("[^"]+"|'[^']+'|\S+)/g)) d = at(d, c[1]!);
-    if (d) out.push(d);
-  }
+  const walk = (cmd: string, dir: string | undefined): void => {
+    for (const seg of shellSegments(cmd.replace(/\\\r?\n/g, ' '))) {
+      const s = seg.trim();
+      const cd = CD_RE.exec(s);
+      if (cd) { dir = at(dir, cd[1]!); continue; }
+      const sh = SH_C_RE.exec(s);
+      if (sh) { walk(sh[1]!.slice(1, -1), dir); continue; }
+      const m = COMMIT_RE.exec(s);
+      if (!m) { if (/\bgit\b.*\bcommit\b/.test(s)) loose ??= dir; continue; }
+      let d = dir;
+      for (const c of m[1]!.matchAll(new RegExp(String.raw`-C\s+(${ARG})`, 'g'))) d = at(d, c[1]!);
+      if (d) out.push(d);
+    }
+  };
+  walk(command, cwd);
+  if (!out.length && loose) out.push(loose);
   // Then the session's cwd: a commit made in a linked worktree that is gone since is still found from the main checkout
   // (a shared object store; 37 of 41 commits that 14 days of transcripts lost without it, 18 Dec 2026).
   if (cwd) out.push(cwd);
