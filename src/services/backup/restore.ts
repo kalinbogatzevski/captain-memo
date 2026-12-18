@@ -1,5 +1,5 @@
 // src/services/backup/restore.ts
-import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, copyFileSync, statSync, readdirSync } from 'fs';
+import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, copyFileSync, statSync, readdirSync, lstatSync } from 'fs';
 import { join } from 'path';
 import {
   extractArchive, readManifestFromArchive, readVecDimension, countRows, backupStamp,
@@ -98,6 +98,26 @@ export function restoreNeed(members: ArchiveMember[], manifest: BackupManifest):
   return need;
 }
 
+/** What tar really extracted, checked against the listing restoreNeed vetted, before anything in the stage dir is read: every
+ *  entry is a directory or a regular file (lstat, no symlink is followed), every file is a listed member with the listed size
+ *  (the last of a repeated path wins, as in tar). Directories pass unlisted: tar creates a member's parents itself, and what
+ *  they hold is checked here entry by entry. Catches any case where the header walk and the extracting tar read differently. */
+export function verifyStaged(stageDir: string, members: ArchiveMember[]): void {
+  const sizes = new Map<string, number>();
+  for (const m of members) if (m.kind === 'file') sizes.set(memberName(m.path), m.size);
+  const walk = (dir: string, rel: string): void => {
+    for (const name of readdirSync(dir)) {
+      const r = rel ? `${rel}/${name}` : name;
+      const st = lstatSync(join(dir, name));
+      if (st.isDirectory()) { walk(join(dir, name), r); continue; }
+      if (!st.isFile()) throw new RestoreError(`extracted ${r} is not a regular file`);
+      if (!sizes.has(r)) throw new RestoreError(`extracted ${r}, which the archive listing does not hold`);
+      if (sizes.get(r) !== st.size) throw new RestoreError(`extracted ${r} is ${st.size} bytes, the archive listing says ${sizes.get(r)}`);
+    }
+  };
+  walk(stageDir, '');
+}
+
 export async function restoreBackup(archivePath: string, opts: RestoreOptions = {}): Promise<RestoreResult> {
   const startWorker = opts.startWorker ?? true;
   const dataDir = resolveDataDir();
@@ -109,11 +129,13 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
   mkdirSync(dataDir, { recursive: true });
   const lockPath = join(dataDir, '.vacuum.lock');
   const manifest = await readManifestFromArchive(archivePath);   // throws on a non-archive
-  const short = roomShortfall(dataDir, restoreNeed(await listArchiveMembers(archivePath), manifest));
+  const members = await listArchiveMembers(archivePath);
+  const short = roomShortfall(dataDir, restoreNeed(members, manifest));
   if (short) throw new RestoreError(short);
   const tmp = mkdtempSync(join(dataDir, '.cm-restore-stage-'));
   try {
     await extractArchive(archivePath, tmp);
+    verifyStaged(tmp, members);
     for (const f of manifest.files) {
       const abs = join(tmp, f.path);
       if (!existsSync(abs)) throw new RestoreError(`archive missing listed file: ${f.path}`);

@@ -10,6 +10,17 @@ export interface ArchiveMember { path: string; size: number; kind: 'file' | 'dir
 const BLOCK = 512;
 const cstr = (b: Buffer): string => { const i = b.indexOf(0); return b.subarray(0, i < 0 ? b.length : i).toString('utf8'); };
 
+/** A numeric header field in octal text: optional leading spaces, the digits, then only spaces/NULs (an all-NUL field is 0).
+ *  Anything else is null. A looser parse can size a member differently from the tar that extracts it: GNU tar skips a
+ *  leading NUL and reads the digits after it (`tar -tv` lists 3 bytes for "\0" + "00000000003", which cutting at the NUL
+ *  read as 0), and parseInt took trailing junk. */
+function octalField(f: Buffer): number | null {
+  const t = f.toString('latin1');
+  if (/^\0+$/.test(t)) return 0;
+  const m = /^ *([0-7]+)[ \0]*$/.exec(t);
+  return m ? parseInt(m[1]!, 8) : null;
+}
+
 /** A header size field: octal text, or base-256 when the high bit of its first byte is set (GNU, for >= 8 GiB). Always a
  *  non-negative safe integer, or a throw. */
 function headerSize(f: Buffer): number {
@@ -21,9 +32,9 @@ function headerSize(f: Buffer): number {
     if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('archive member size is not a safe integer');
     n = Number(v);
   } else {
-    const t = cstr(f).trim();
-    if (t !== '' && !/^[0-7]+$/.test(t)) throw new Error('archive has an unreadable member size');
-    n = t === '' ? 0 : parseInt(t, 8);
+    const o = octalField(f);
+    if (o === null) throw new Error('archive has an unreadable member size');
+    n = o;
   }
   if (!Number.isSafeInteger(n) || n < 0) throw new Error('archive member size is not a safe integer');
   return n;
@@ -34,23 +45,31 @@ function headerSize(f: Buffer): number {
 function checksumOk(h: Buffer): boolean {
   let sum = 0;
   for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 0x20 : h[i]!;
-  return parseInt(cstr(h.subarray(148, 156)).trim() || 'x', 8) === sum;
+  return octalField(h.subarray(148, 156)) === sum;
 }
 
-/** pax extended header records `<len> <key>=<value>\n`: the path and size they override. */
-function paxFields(data: Buffer): { path?: string; size?: number } {
+/** pax extended header records `<len> <key>=<value>\n`: the path and size they override. Fails closed: a record this does
+ *  not read exactly as POSIX defines it throws, rather than ending the parse where tar's own parser would read on. */
+export function paxFields(data: Buffer): { path?: string; size?: number } {
   const out: { path?: string; size?: number } = {};
   let i = 0;
   while (i < data.length) {
-    const sp = data.indexOf(0x20, i);
-    const len = Number(data.subarray(i, sp).toString('ascii'));
-    if (sp < 0 || !Number.isInteger(len) || len <= 0) break;
-    const rec = data.subarray(sp + 1, i + len - 1).toString('utf8');
-    const eq = rec.indexOf('=');
-    const key = rec.slice(0, eq), val = rec.slice(eq + 1);
+    const head = /^([1-9][0-9]{0,15}) /.exec(data.subarray(i, i + 17).toString('latin1'));
+    if (!head) throw new Error('archive has a pax record without a valid length');
+    const len = Number(head[1]);
+    if (i + len > data.length) throw new Error('archive has a pax record longer than its header');
+    if (data[i + len - 1] !== 0x0a || len <= head[0].length) throw new Error('archive has a pax record not ending in a newline');
+    const rec = data.subarray(i + head[0].length, i + len - 1);
+    const eq = rec.indexOf(0x3d);
+    if (eq < 0) throw new Error('archive has a pax record without "="');
+    const key = rec.subarray(0, eq).toString('utf8'), val = rec.subarray(eq + 1).toString('utf8');
     if (key.startsWith('GNU.sparse.') || key === 'realsize' || key === 'linkpath') throw new Error(`archive uses a pax key (${key}) this check cannot size`);
     if (key === 'path') out.path = val;
-    if (key === 'size') { const n = Number(val); if (!Number.isSafeInteger(n) || n < 0) throw new Error('archive member size is not a safe integer'); out.size = n; }
+    if (key === 'size') {
+      const n = /^[0-9]+$/.test(val) ? Number(val) : NaN;
+      if (!Number.isSafeInteger(n)) throw new Error('archive has a pax size that is not a non-negative safe integer');
+      out.size = n;
+    }
     i += len;
   }
   return out;
