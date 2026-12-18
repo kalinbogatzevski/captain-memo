@@ -52,14 +52,19 @@ async function portAnswers(port: number): Promise<boolean> {
   catch (e) { return (e as Error).name === 'TimeoutError'; }
 }
 
-/** Stop the worker before its files are swapped. A stop that throws is tolerated only when the worker is really gone (unit
- *  absent, already down): if the port still answers, swapping databases under it would corrupt them, so refuse. */
-export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () => Promise<boolean>, port: number): Promise<void> {
-  try { await stop(); } catch (e) {
-    if (await answers()) {
-      throw new RestoreError(`could not stop the worker (${(e as Error).message}) and :${port} still answers; refusing to replace its databases under it. `
+/** Stop the worker before its files are swapped, then make sure it is really gone: `stop` returning is not proof (Windows
+ *  Stop-ScheduledTask does not reliably end a detached worker, see StopOptions.force), so the port is probed after EVERY stop
+ *  attempt, a few seconds' grace for a worker still draining. A stop that threw is fine when nothing answers (unit absent,
+ *  already down). Anything still answering means swapping databases under it would corrupt them: refuse. */
+export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () => Promise<boolean>, port: number, settleMs = 500): Promise<void> {
+  let failed: unknown = null;
+  try { await stop(); } catch (e) { failed = e; }
+  for (let i = 0; await answers(); i++) {
+    if (i >= 6) {
+      throw new RestoreError(`could not stop the worker (${failed ? (failed as Error).message : 'it was asked to stop'}) and :${port} still answers; refusing to replace its databases under it. `
         + 'Stop it (captain-memo stop, or systemctl --user stop captain-memo-worker), then re-run the restore.');
     }
+    await new Promise((r) => setTimeout(r, settleMs));
   }
 }
 
@@ -104,7 +109,7 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
     if (!lock.ok) throw new RestoreError(`${VACUUM_PAUSED_LINE} (pid ${lock.holder.pid} since ${lock.holder.started_at}): wait for it to finish, then re-run the restore.`);
     const sm = getServiceManager();
     const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
-    if (startWorker) await stopWorkerForSwap(() => sm.stop(WORKER_SERVICE, { graceful: true, port }), () => portAnswers(port), port);
+    if (startWorker) await stopWorkerForSwap(() => sm.stop(WORKER_SERVICE, { graceful: true, force: true, port }), () => portAnswers(port), port);
 
     mkdirSync(configDir, { recursive: true });
 

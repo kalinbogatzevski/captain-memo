@@ -157,10 +157,16 @@ export async function stopAndRemoveTask(sm: ServiceManager, name: string, stop?:
   await sm.remove(name);
 }
 
+/** The data dir to purge. DATA_DIR follows HOME, and under `sudo` HOME can be root's: with no CAPTAIN_MEMO_DATA_DIR set, the
+ *  invoking user's ~/.captain-memo (realHome) is where their data is. */
+function dataDirToPurge(): string {
+  return process.env.CAPTAIN_MEMO_DATA_DIR ? DATA_DIR : join(realHome(), '.captain-memo');
+}
+
 /** Delete the data dir (the --purge step of every platform). */
 export function purgeData(dir: string = DATA_DIR): void {
   header('Purging data');
-  if (!existsSync(dir)) return;
+  if (!existsSync(dir)) { info(`nothing to remove: ${dir} does not exist`); return; }
   try { rmSync(dir, { recursive: true, force: true }); ok(`removed ${dir}`); }
   catch { warn(`could not remove ${dir}`); }
 }
@@ -235,9 +241,9 @@ async function removeWindows(purge: boolean): Promise<void> {
   unwireOtherTools();
 
   if (purge) {
-    purgeData();
+    purgeData(dataDirToPurge());
   } else {
-    info(`(your indexed data at ${DATA_DIR} is preserved; pass --purge to remove it too)`);
+    info(`(your indexed data at ${dataDirToPurge()} is preserved; pass --purge to remove it too)`);
   }
 
   console.log();

@@ -89,11 +89,13 @@ test('snapshotNeed sums the live pages of each database (vacuumRoom factor)', ()
   expect(snapshotNeed([join(dataDir, 'meta.sqlite3'), join(dataDir, 'observations.db')])).toBeGreaterThan(one);
 });
 
-test('stopWorkerForSwap: a failed stop is fatal only while the port still answers', async () => {
+test('stopWorkerForSwap: refuses while the port answers, whether stop threw or reported success; proceeds once it is quiet', async () => {
   const boom = async () => { throw new Error('systemctl exploded'); };
-  await expect(stopWorkerForSwap(boom, async () => true, 39888)).rejects.toBeInstanceOf(RestoreError);
-  await expect(stopWorkerForSwap(boom, async () => false, 39888)).resolves.toBeUndefined();   // unit absent / worker already down
-  let probed = false;
-  await stopWorkerForSwap(async () => {}, async () => { probed = true; return true; }, 39888);
-  expect(probed).toBe(false);   // a stop that reported success is trusted
+  const ok = async () => {};
+  await expect(stopWorkerForSwap(boom, async () => true, 39888, 0)).rejects.toBeInstanceOf(RestoreError);
+  await expect(stopWorkerForSwap(ok, async () => true, 39888, 0)).rejects.toBeInstanceOf(RestoreError);   // a "successful" stop is not trusted
+  await expect(stopWorkerForSwap(boom, async () => false, 39888, 0)).resolves.toBeUndefined();   // unit absent / worker already down
+  let n = 0;   // a worker still draining after stop(): answers twice, then goes quiet
+  await expect(stopWorkerForSwap(ok, async () => ++n <= 2, 39888, 0)).resolves.toBeUndefined();
+  expect(n).toBe(3);
 });
