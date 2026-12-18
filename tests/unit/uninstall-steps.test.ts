@@ -45,7 +45,8 @@ test('purgeData removes the given data dir, and is a no-op when it is already go
 // took the 'here' plan and edited that user's home as root. Gate and target now come from one identity (invokingAccount).
 import { invokingAccount } from '../../src/shared/platform.ts';
 import { homedir } from 'os';
-const passwd = (who: string): string => { const g = Bun.spawnSync(['getent', 'passwd', who]); return g.exitCode === 0 ? g.stdout.toString().split(':')[5]?.trim() ?? '' : ''; };
+// Bun.spawnSync throws when getent is absent (Windows, macOS): '' then, and the tests below skip themselves.
+const passwd = (who: string): string => { try { const g = Bun.spawnSync(['getent', 'passwd', who]); return g.exitCode === 0 ? g.stdout.toString().split(':')[5]?.trim() ?? '' : ''; } catch { return ''; } };
 
 test('root under sudo acts for SUDO_USER (its passwd home, and the unwire runs as that user)', () => {
   const daemonHome = passwd('daemon');
@@ -67,15 +68,17 @@ test('root without SUDO_USER acts for root\'s own passwd home, whatever $USER an
 });
 
 test('a non-root user keeps its own home, SUDO_USER or not', () => {
-  if (process.getuid?.() === 0) return;
-  expect(invokingAccount(process.getuid!(), 'daemon').home).toBe(homedir());
+  const uid = process.getuid?.() ?? null;   // Windows: no getuid
+  if (uid === 0) return;
+  expect(invokingAccount(uid, 'daemon').home).toBe(homedir());
   expect(invokingAccount(null, undefined).home).toBe(homedir());   // Windows: no uid
 });
 
 test('backstop: root refuses to edit a home root does not own; anyone else, or a root-owned home, passes', () => {
   const mine = mkdtempSync(join(tmpdir(), 'cm-foreign-'));
   try {
-    if (process.getuid?.() !== 0) expect(rootInForeignHome(0, mine)).toMatch(/refusing to edit .* as root: it is owned by uid \d+/);
+    // Windows reports uid 0 for every file, and never passes uid 0 (no getuid): the foreign-owner refusal is POSIX-only.
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) expect(rootInForeignHome(0, mine)).toMatch(/refusing to edit .* as root: it is owned by uid \d+/);
     expect(rootInForeignHome(0, join(mine, 'missing'))).toMatch(/not readable/);
     expect(rootInForeignHome(1000, mine)).toBeNull();
     expect(rootInForeignHome(null, mine)).toBeNull();
@@ -115,7 +118,8 @@ test('--unwire-only (what root spawns as SUDO_USER) edits the given home and not
 import { removeUserMode, purgeOrKeepData } from '../../src/cli/commands/uninstall.ts';
 import { symlinkSync } from 'fs';
 
-test('root does no user-mode removal in a home it does not own, even through a symlinked ~/.captain-memo', () => {
+// POSIX-only: Windows forks to removeWindows before removeUserMode (uninstall.ts isWindows branch), and has no uid 0.
+test.skipIf(process.platform === 'win32')('root does no user-mode removal in a home it does not own, even through a symlinked ~/.captain-memo', () => {
   if (process.getuid?.() === 0) return;
   const t = mkdtempSync(join(tmpdir(), 'cm-usermode-'));
   try {
@@ -133,7 +137,8 @@ test('root does no user-mode removal in a home it does not own, even through a s
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
-test('--purge as root (no sudo) deletes only a data dir root owns, symlinks resolved; anyone else purges their own', () => {
+// POSIX-only: the root branch of purgeOrKeepData needs uid 0, and Windows passes null (no getuid).
+test.skipIf(process.platform === 'win32')('--purge as root (no sudo) deletes only a data dir root owns, symlinks resolved; anyone else purges their own', () => {
   if (process.getuid?.() === 0) return;
   const t = mkdtempSync(join(tmpdir(), 'cm-purge-root-'));
   try {
@@ -156,7 +161,8 @@ const refusalOf = (v: ReturnType<typeof rootPurgeRefusal>): string => ('refusal'
 /** mkdir at 0755 whatever the umask (a 002 umask would make every dir group-writable, which the check refuses). */
 const mkdir755 = (p: string): void => { mkdirSync(p, { recursive: true }); chmodSync(p, 0o755); };
 
-test('rootPurgeRefusal: no symlink, no /, no home, no dir without meta.sqlite3/observations.db', () => {
+// POSIX-only: rootPurgeRefusal is reached only with uid 0; Windows has no uid and reports dirs 0o777 (group/world-writable).
+test.skipIf(process.platform === 'win32')('rootPurgeRefusal: no symlink, no /, no home, no dir without meta.sqlite3/observations.db', () => {
   const t = mkdtempSync(join(tmpdir(), 'cm-purge-evidence-')), me = process.getuid?.() ?? 0;
   try {
     const etc = join(t, 'etc'); mkdir755(etc); writeFileSync(join(etc, 'passwd'), 'x');
@@ -176,7 +182,8 @@ test('rootPurgeRefusal: no symlink, no /, no home, no dir without meta.sqlite3/o
 
 // Coordinator review: the marker must be root's file (a symlinked or foreign-owned one is no evidence), and no part of the
 // path may be writable by others, or they could swap the dir between the check and the rm.
-test('rootPurgeRefusal: the marker must be a root-owned regular file; a group/world-writable dir or ancestor is refused', () => {
+// POSIX-only: as above (uid 0 only; Windows modes and owners are synthetic).
+test.skipIf(process.platform === 'win32')('rootPurgeRefusal: the marker must be a root-owned regular file; a group/world-writable dir or ancestor is refused', () => {
   const t = mkdtempSync(join(tmpdir(), 'cm-purge-perms-')), me = process.getuid?.() ?? 0;
   try {
     const real = join(t, 'real.db'); writeFileSync(real, 'x');

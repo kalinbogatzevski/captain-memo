@@ -61,7 +61,7 @@ test('connect then unwire: our entries go, the user\'s servers, hooks, providers
 
   // Nothing of ours is left in any file or path, except what unwire names as left.
   const leftovers = walk(home).filter((p) => ours(readFileSync(p, 'utf-8')) || ours(p));
-  expect(leftovers.map((p) => p.slice(home.length + 1))).toEqual(['.kimi/config.toml']);   // kimi's provider block: left on purpose, and reported
+  expect(leftovers.map((p) => p.slice(home.length + 1).replaceAll('\\', '/'))).toEqual(['.kimi/config.toml']);   // kimi's provider block: left on purpose, and reported
   expect(results.find((r) => r.tool === 'kimi')!.left.join(' ')).toContain('provider block');
   expect(results.find((r) => r.tool === 'opencode')!.left.join(' ')).toContain('provider blocks');
   expect(results.find((r) => r.tool === 'gemini')!.left.join(' ')).toContain('enableHooks');
@@ -136,13 +136,14 @@ test('TOML removers cut whole tables and only ours', () => {
 test('an edit goes through a temp file and a rename: no partial file, mode kept, no temp left, a symlinked config stays a symlink', () => {
   const real = put('dotfiles/mcp.json', JSON.stringify({ mcpServers: { 'captain-memo': { command: 'x' }, mine: { command: 'y' } } }));
   require('fs').chmodSync(real, 0o600);
+  const mode = statSync(real).mode & 0o777;   // 0o600 on POSIX; Windows keeps only a read-only bit, so it reads 0o666 there
   mkdirSync(join(home, '.cursor'), { recursive: true });
   require('fs').symlinkSync(real, join(home, '.cursor', 'mcp.json'));
   const inode = statSync(real).ino;
   unwireCrossAi({ home });
   expect(JSON.parse(readFileSync(real, 'utf-8')).mcpServers).toEqual({ mine: { command: 'y' } });
   expect(require('fs').lstatSync(join(home, '.cursor', 'mcp.json')).isSymbolicLink()).toBe(true);
-  expect(statSync(real).mode & 0o777).toBe(0o600);
+  expect(statSync(real).mode & 0o777).toBe(mode);
   expect(statSync(real).ino).not.toBe(inode);                       // renamed into place, not rewritten in place
   expect(walk(home).filter((p) => p.includes('.tmp'))).toEqual([]);
 });

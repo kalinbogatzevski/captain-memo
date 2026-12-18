@@ -85,11 +85,9 @@ test('a member with a path over 100 bytes (long-name header) is read with its re
 });
 
 test('a symlink member is refused', async () => {
-  const stage = join(root, 'sl'); mkdirSync(stage, { recursive: true });
-  writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest([])));
-  await Bun.spawn(['ln', '-s', '/etc/passwd', join(stage, 'link')]).exited;
-  const out = join(root, 'sl.tar.gz'); await Bun.spawn(['tar', '-czf', out, '-C', stage, '.']).exited;
-  const members = await listArchiveMembers(out);
+  // A hand-made type-2 header: `ln -s` cannot create a symlink on the Windows runner, so a tar of the OS's link would hold none.
+  const members = await listArchiveMembers(gzTar('sl.tar.gz', hdr('./link', 0, '2', '/etc/passwd')));
+  expect(members[0]).toMatchObject({ path: './link', kind: 'other' });
   expect(() => restoreNeed(members, manifest([]) as never)).toThrow(/not a regular file/);
 });
 

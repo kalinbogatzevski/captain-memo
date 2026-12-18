@@ -15,7 +15,7 @@
 // --why prints, on stderr, the chain that reached each test.
 // ponytail: text scan over-selects (a test that merely mentions a path); under-selecting is the failure that matters.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, posix, relative, resolve, sep } from 'node:path';
 
 const ROOT = resolve(import.meta.dir, '..');
 const SCAN = ['src', 'tests', 'scripts', 'plugin/hooks', 'plugin/scripts'];
@@ -28,7 +28,7 @@ const isTest = (f: string): boolean => /\.test\.(ts|tsx|js)$/.test(f);
 function walk(dir: string, out: string[]): string[] {
   if (!existsSync(join(ROOT, dir))) return out;
   for (const name of readdirSync(join(ROOT, dir))) {
-    const rel = join(dir, name);
+    const rel = posix.join(dir, name); // repo paths use '/' as git prints them, Windows too
     if (SKIP_DIRS.has(name)) continue;
     if (statSync(join(ROOT, rel)).isDirectory()) walk(rel, out);
     else if (SRC_EXT.test(name)) out.push(rel);
@@ -39,8 +39,8 @@ function walk(dir: string, out: string[]): string[] {
 /** Repo-relative path a relative specifier points at, or null (a package, a builtin, or nothing there). */
 function resolveSpec(from: string, spec: string, known: Set<string>): string | null {
   if (!spec.startsWith('.')) return null;
-  const base = join(dirname(from), spec);
-  for (const c of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, 'index.ts'), join(base, 'index.js')]) if (known.has(c)) return c;
+  const base = posix.join(posix.dirname(from), spec);
+  for (const c of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, `${base}/index.ts`, `${base}/index.js`]) if (known.has(c)) return c;
   return known.has(base) ? base : null;
 }
 
@@ -122,7 +122,7 @@ function changedFiles(base: string | undefined): string[] {
 if (import.meta.main) {
   const argv = process.argv.slice(2), flag = (f: string): boolean => argv.includes(f);
   const bi = argv.indexOf('--base'), base = bi >= 0 ? argv[bi + 1] : undefined;
-  const args = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--base').map((a) => relative(ROOT, resolve(a)));
+  const args = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--base').map((a) => relative(ROOT, resolve(a)).split(sep).join('/'));
   const changed = args.length ? args : changedFiles(base);
   if (!changed.length) { console.error('no changed files'); process.exit(0); }
   const tests = relatedTests(changed, { release: flag('--release'), why: flag('--why') });

@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   buildUnits, type CommitLookup, LONG_WINDOW_MS, candidateRepos, commitKind, gitLookup, groupUnits, numstatLines, renderTable, scanTranscripts, shasInResult, sizeOf, type CommitInfo,
 } from '../../src/cli/commands/usage-tasks.ts';
 
 // Synthetic transcripts only: every line below is made up for the test.
 const SID = '11111111-2222-3333-4444-555555555555';
-const T = (min: number): string => new Date(Date.UTC(2026, 11, 10, 10, min)).toISOString();
+const T = (min: number): string => new Date(Date.UTC(2026, 11, 10, 10) + min * 60_000).toISOString();   // fractional minutes allowed
 const ms = (min: number): number => Date.parse(T(min));
 
 function turn(min: number, msgId: string, req: string, usage: Record<string, unknown>, content: unknown[] = [], sid = SID): string {
@@ -38,9 +38,10 @@ function fixture(): { root: string; cleanup(): void } {
     result(5, 'tc4', '[main def5678] fix: z\n 1 file changed'),
   ];
   writeFileSync(join(proj, `${SID}.jsonl`), main.join('\n') + '\n');
-  // A subagent and a workflow agent of the same session: their lines carry the parent's sessionId.
-  writeFileSync(join(proj, SID, 'subagents', 'agent-a1.jsonl'), turn(2, 'sa1', 'sr1', U(500)) + '\n');
-  writeFileSync(join(proj, SID, 'subagents', 'workflows', 'wf_1', 'agent-b2.jsonl'), turn(4, 'wa1', 'wr1', U(50)) + '\n');
+  // A subagent and a workflow agent of the same session: their lines carry the parent's sessionId. Their own half-minutes:
+  // turns are sorted by time only, so a tie with a main turn would keep readdir order, which differs per platform.
+  writeFileSync(join(proj, SID, 'subagents', 'agent-a1.jsonl'), turn(2.5, 'sa1', 'sr1', U(500)) + '\n');
+  writeFileSync(join(proj, SID, 'subagents', 'workflows', 'wf_1', 'agent-b2.jsonl'), turn(3.5, 'wa1', 'wr1', U(50)) + '\n');
   writeFileSync(join(proj, SID, 'subagents', 'workflows', 'wf_1', 'journal.jsonl'), turn(4, 'j1', 'jr1', U(99999)) + '\n');   // not an agent file
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -69,7 +70,7 @@ describe('usage tasks', () => {
     try {
       const scan = scanTranscripts(ms(-60), [{ account: '.claude', dir: join(f.root, 'projects') }]);
       const turns = scan.turns.get(SID)!;
-      expect(turns.map((t) => t.output)).toEqual([100, 10, 1000, 500, 7, 3, 50, 20]);
+      expect(turns.map((t) => t.output)).toEqual([100, 10, 1000, 500, 7, 50, 3, 20]);
       expect(scan.claims.length).toBe(1);
       expect(scan.dones.length).toBe(1);
       expect(scan.commits.length).toBe(2);
@@ -197,8 +198,8 @@ describe('usage tasks', () => {
   test('candidateRepos: the dirs a git commit ran in, then the cwd; no other cd in the command', () => {
     expect(candidateRepos('git add -A && git commit -m x', '/repo')).toEqual(['/repo']);
     expect(candidateRepos('cd /other && git commit -m "fix: z"', '/repo')).toEqual(['/other', '/repo']);
-    expect(candidateRepos('git -C /a -C b commit -q', '/repo')).toEqual(['/a/b', '/repo']);
-    expect(candidateRepos('cd /x && ls; cd sub && git status && git commit -s', '/repo')).toEqual(['/x/sub', '/repo']);
+    expect(candidateRepos('git -C /a -C b commit -q', '/repo')).toEqual([resolve('/a', 'b'), '/repo']);   // a relative -C joins the dir before it the platform's way
+    expect(candidateRepos('cd /x && ls; cd sub && git status && git commit -s', '/repo')).toEqual([resolve('/x', 'sub'), '/repo']);
     expect(candidateRepos('git commit -m "y" && cd /later && git log -1', '/repo')).toEqual(['/repo']);        // a cd after the commit
     expect(candidateRepos('git commit -m "msg; cd /evil && x"', '/repo')).toEqual(['/repo']);                  // a cd inside the message
     expect(candidateRepos('(cd /one && GIT_EDITOR=true git commit) ; cd /two && git -c a=b commit', '/repo')).toEqual(['/one', '/two', '/repo']);
