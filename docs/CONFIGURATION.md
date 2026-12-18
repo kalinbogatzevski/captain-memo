@@ -193,7 +193,7 @@ one recall re-floats it. Rows that were ever drilled into, or explicitly anchore
 | `CAPTAIN_MEMO_AUTO_UPDATE_INTERVAL_MS` | `3600000` (1h) | Minimum gap between update checks. Each check adds a random wait of up to 10 minutes, and each failed check in a row doubles the gap, up to 6 hours. Read by the hooks (hook). |
 | `CAPTAIN_MEMO_DISABLE_SELF_HEAL` | OFF | `1` stops the hook repairing a broken install. Read by the hooks (hook). |
 | `CAPTAIN_MEMO_ENABLE_TEST_ENDPOINTS` | OFF | `1` exposes `/test/*`. Never set in production. |
-| `CAPTAIN_MEMO_WORKER_AUTH` | `warn` | `enforce` refuses every call without the worker token. See below. |
+| `CAPTAIN_MEMO_WORKER_AUTH` | `enforce` | Every call without the worker token is refused. `warn` (escape hatch) still answers it. See below. |
 | `CAPTAIN_MEMO_REMEMBER_MS` | `60000` | Threaded worker only (`CAPTAIN_MEMO_WORKER_THREADED=1`): how long a `remember` write may take before the answer is "unconfirmed". |
 
 **Worker API authentication.** The worker listens on 127.0.0.1 only, but any program on the machine can
@@ -201,16 +201,23 @@ reach that address. So every call except `GET /health` must carry the secret fro
 `~/.config/captain-memo/worker.token` in the `x-captain-memo-worker-token` header. The hooks, the MCP
 server, the CLI and `captain-memo doctor` send it for you. A wrong token is always refused (401).
 
-A session that was already running when you upgraded keeps its old hooks and MCP server, which send no
-token. So by default (`warn`) a call with no token is still answered, and the worker logs it once an hour
-per route. `captain-memo doctor` lists the routes still called without a token in the last 24 hours.
-Restart those sessions. Once doctor shows none, set `CAPTAIN_MEMO_WORKER_AUTH=enforce` in worker.env and
-restart the worker. From then on a call with no token is refused too.
+By default (`enforce`) a call with no token is refused (401 `worker_auth_required`); the worker logs it once an
+hour per route, and `captain-memo doctor` lists the routes refused in the last 24 hours. A caller without the
+token is a session or tool started before 0.52.0 (restart it), or a machine that reaches this worker through a
+tunnel (a plugin-only install: copy this worker's `worker.token` to the same path there). To answer such calls
+meanwhile, set `CAPTAIN_MEMO_WORKER_AUTH=warn` in worker.env and restart the worker: a call with no token is then
+served and logged the same way (only when it names `localhost` or `127.0.0.1` as its Host: a web page on a
+DNS-rebound name gets 403), and doctor lists those routes until none is left.
+
+Whatever the mode, the worker refuses any request that carries an `Origin` header (403 `worker_origin_refused`:
+browsers send one, so a web page cannot call it) and any POST whose `Content-Type` is not `application/json` (415
+`worker_json_required`).
 
 Prefer `captain-memo stats --json` and the MCP tools: they send the token for you. Only where no such
-equivalent exists do you need to call the API yourself, and then the header is needed only when
-`CAPTAIN_MEMO_WORKER_AUTH=enforce` (in `warn` a call without it is still answered, and counted). Send it
-without putting the token on the command line, where other users can see it:
+equivalent exists do you need to call the API yourself, and then the header is needed unless
+`CAPTAIN_MEMO_WORKER_AUTH=warn` (there a call without it is still answered, and counted); a POST also needs
+`Content-Type: application/json`. Send the header without putting the token on the command line, where other
+users can see it:
 
 ```bash
 { printf 'x-captain-memo-worker-token: '; cat ~/.config/captain-memo/worker.token; } \
