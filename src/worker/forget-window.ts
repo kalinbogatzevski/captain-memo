@@ -20,3 +20,24 @@ export interface ForgetCounts {
   themes: number;         // themes built from them, which go with them
   queued: number;         // queued turns that still held raw text
 }
+
+/** The meta kv key holding the observation ids whose index documents are still to be dropped (worker/index.ts). */
+export const FORGET_KV = 'forget_pending_ids';
+interface KvPort { getKv(key: string): string | null; setKv(key: string, value: string): void; deleteKv(key: string): void }
+/** The pending ids. A getKv that throws (DB busy, locked) PROPAGATES: it is not an empty list, and treating it as one made the
+ *  next write replace the pending ids with the new ones only, or the cleanup delete the key. Only unreadable JSON is empty. */
+export function readForgetPending(kv: Pick<KvPort, 'getKv'>): number[] {
+  const raw = kv.getKv(FORGET_KV);
+  if (raw === null) return [];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter((n): n is number => typeof n === 'number') : []; } catch { return []; }
+}
+/** Add `ids` to the pending list. Throws, writing nothing, when the list cannot be read. */
+export function queueForgetIds(kv: Pick<KvPort, 'getKv' | 'setKv'>, ids: number[]): void {
+  kv.setKv(FORGET_KV, JSON.stringify([...new Set([...readForgetPending(kv), ...ids])]));
+}
+/** Delete the key once a SUCCESSFUL read finds nothing pending. True when it is gone. */
+export function clearForgetPendingIfEmpty(kv: KvPort): boolean {
+  if (readForgetPending(kv).length > 0) return false;
+  kv.deleteKv(FORGET_KV);
+  return true;
+}

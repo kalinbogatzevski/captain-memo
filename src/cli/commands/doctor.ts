@@ -24,7 +24,7 @@ import {
   ENV_PROMOTE_MAX_PER_RUN, DEFAULT_PROMOTE_MAX_PER_RUN,
   ENV_REMEMBER_DEDUP_THRESHOLD, DEFAULT_REMEMBER_DEDUP_THRESHOLD,
   DEFAULT_HOOK_TIMEOUT_MS,
-  META_DB_PATH, DATA_DIR,
+  META_DB_PATH, DATA_DIR, LOGS_DIR,
 } from '../../shared/paths.ts';
 import { isWindows } from '../../shared/platform.ts';
 import { VERSION } from '../../shared/version.ts';
@@ -76,6 +76,15 @@ function svcMode(name: string): 'user' | 'system' | null {
   const sysR = spawnSync('systemctl', ['list-unit-files', name], { encoding: 'utf-8' });
   if (sysR.stdout.includes(name)) return 'system';
   return null;
+}
+
+/** Where to read the worker's log on a non-Windows box: macOS has no journal (launchd writes
+ *  LOGS_DIR/captain-memo-worker.err.log, see services/worker/launchd), Linux reads the user journal for a
+ *  user-mode install and the system one for a system install. `mode` is only looked up on Linux. */
+export function workerLogRemedy(platform: string = process.platform, mode?: 'user' | 'system' | null): string {
+  if (platform === 'darwin') return `tail -n 40 ${join(LOGS_DIR, 'captain-memo-worker.err.log')}`;
+  if (mode === undefined) { try { mode = svcMode('captain-memo-worker.service'); } catch { mode = null; } }
+  return `journalctl ${mode === 'system' ? '' : '--user '}-u captain-memo-worker -n 30 --no-pager`;
 }
 
 // Cross-platform HTTP probe (replaces the old `curl` shell-out). Returns the
@@ -419,7 +428,7 @@ export function workerVerdict(p: {
   if (idx?.status === 'error') {
     return { name: 'worker service', status: 'WARN',
              detail: `${at} reachable but indexing reported error (chunks=${p.chunks})`,
-             remedy: isWindows ? 'Get-ScheduledTaskInfo captain-memo-worker' : 'journalctl -u captain-memo-worker -n 30 --no-pager' };
+             remedy: isWindows ? 'Get-ScheduledTaskInfo captain-memo-worker' : workerLogRemedy() };
   }
   return { name: 'worker service', status: 'PASS',
            detail: `${at} healthy · ${p.chunks} chunks · ${p.observations ?? 0} observations · project=${p.project}` };
@@ -463,7 +472,7 @@ async function checkWorker(): Promise<void> {
   // installed-but-not-responding vs. not installed/running.
   if (await getServiceManager().isActive('captain-memo-worker')) {
     record({ name: 'worker service', status: 'FAIL', detail: 'service active but /health not responding',
-             remedy: isWindows ? 'Get-ScheduledTaskInfo captain-memo-worker' : 'journalctl -u captain-memo-worker -n 30 --no-pager' });
+             remedy: isWindows ? 'Get-ScheduledTaskInfo captain-memo-worker' : workerLogRemedy() });
     return;
   }
   record({ name: 'worker service', status: 'FAIL', detail: 'not running',

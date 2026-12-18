@@ -25,7 +25,7 @@ import { discoverSkillGlobs, resolveSkillWatchSetting } from '../shared/ai-skill
 import { discoverCapabilityGlobs, resolveCapabilityWatchSetting } from '../shared/ai-capability-sources.ts';
 import { ObservationQueue } from './observation-queue.ts';
 import { ObservationsStore } from './observations-store.ts';
-import { forgetWindowError, type ForgetCounts } from './forget-window.ts';
+import { forgetWindowError, FORGET_KV, readForgetPending, queueForgetIds, clearForgetPendingIfEmpty, type ForgetCounts } from './forget-window.ts';
 import type { RecallQuery, RecallView, RecallSort } from './observations-store.ts';
 import { loadTideConfig, computeBuoyancy, tideMultiplier } from './tide.ts';
 import { runTideSweepSlice } from './tide-sweep.ts';
@@ -869,29 +869,49 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   // cleanup up again.
   const FORGET_SLICE = 50;
   const FORGET_REST_X = 3;
-  const FORGET_KV = 'forget_pending_ids';
+  const FORGET_RETRY_MS = 2_000;   // a failed slice (e.g. SQLITE_BUSY) costs one failed statement; retrying every 2 s is far under the writer budget
+  let forgetRetry: ReturnType<typeof setTimeout> | null = null;
+  let forgetFailing = false;   // logs once per failure streak, not every retry
   let forgetRunning: Promise<void> | null = null;
   let forgetStopping = false;   // stop() sets it and drains forgetRunning; what is left stays in FORGET_KV for the next start
+  let forgetCarry: number[] = [];   // ids the store already deleted whose kv write failed: kept here, merged on the retry
   function dropObservationDocsLater(ids: number[]): void {
-    const prior = (() => { try { return JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]; } catch { return []; } })();
-    meta.setKv(FORGET_KV, JSON.stringify([...new Set([...prior, ...ids])]));
+    forgetCarry.push(...ids);
+    try { queueForgetIds(meta, forgetCarry); forgetCarry = []; }
+    catch (e) {   // an unreadable kv (busy/locked): the pending ids in it stay as they are, ours wait in forgetCarry
+      if (!forgetFailing) console.error('[forget] could not queue the ids, retrying every', FORGET_RETRY_MS, 'ms:', (e as Error).message);
+      forgetFailing = true;
+      if (!forgetStopping && !forgetRetry) forgetRetry = setTimeout(() => { forgetRetry = null; dropObservationDocsLater([]); }, FORGET_RETRY_MS);
+      return;
+    }
+    startForgetCleanup();
+  }
+  function startForgetCleanup(): void {
     if (!forgetRunning) forgetRunning = runForgetCleanup().finally(() => { forgetRunning = null; });
   }
   async function runForgetCleanup(): Promise<void> {
     for (;;) {
       if (forgetStopping) return;
-      let ids: number[];
-      try { ids = JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]; } catch { ids = []; }
-      if (ids.length === 0) { meta.deleteKv(FORGET_KV); return; }
-      const t0 = Date.now();
-      const slice = ids.slice(0, FORGET_SLICE);
-      const docs = slice.map((id) => meta.getDocument(`observation:${opts.projectId}:${id}`)).filter((d): d is NonNullable<typeof d> => !!d);
-      const chunkIds = docs.flatMap((d) => meta.getChunksForDocument(d.id).map((c) => c.chunk_id));
-      if (chunkIds.length) await vector.delete(collectionName, chunkIds);   // vectors first, as IngestPipeline.deleteFileNow
-      for (const d of docs) meta.deleteDocument(d.source_path);
-      const rest = (JSON.parse(meta.getKv(FORGET_KV) ?? '[]') as number[]).filter((id) => !slice.includes(id));
-      meta.setKv(FORGET_KV, JSON.stringify(rest));
-      await new Promise((r) => setTimeout(r, Math.max(20, (Date.now() - t0) * FORGET_REST_X)));
+      try {
+        const ids = readForgetPending(meta);   // a failing read throws to the catch below: never "nothing pending"
+        if (ids.length === 0) { clearForgetPendingIfEmpty(meta); return; }
+        const t0 = Date.now();
+        const docs = ids.slice(0, FORGET_SLICE).map((id) => meta.getDocument(`observation:${opts.projectId}:${id}`)).filter((d): d is NonNullable<typeof d> => !!d);
+        const chunkIds = docs.flatMap((d) => meta.getChunksForDocument(d.id).map((c) => c.chunk_id));
+        if (chunkIds.length) await vector.delete(collectionName, chunkIds);   // vectors first, as IngestPipeline.deleteFileNow
+        for (const d of docs) meta.deleteDocument(d.source_path);
+        const rest = readForgetPending(meta).filter((id) => !ids.slice(0, FORGET_SLICE).includes(id));
+        meta.setKv(FORGET_KV, JSON.stringify(rest));
+        forgetFailing = false;
+        await new Promise((r) => setTimeout(r, Math.max(20, (Date.now() - t0) * FORGET_REST_X)));
+      } catch (e) {
+        // The pending ids are still in FORGET_KV (they are only trimmed after a slice lands): end this run and pick it up again
+        // on a timer, instead of an unhandled rejection that leaves the forgotten text indexed until the next restart.
+        if (!forgetFailing) console.error('[forget] cleanup slice failed, retrying every', FORGET_RETRY_MS, 'ms:', (e as Error).message);
+        forgetFailing = true;
+        if (!forgetStopping && !forgetRetry) forgetRetry = setTimeout(() => { forgetRetry = null; dropObservationDocsLater([]); }, FORGET_RETRY_MS);   // no KV write here (dropObservationDocsLater([]) only merges the carried ids): a failing meta must not end the chain or clobber the pending ids
+        return;
+      }
     }
   }
   if (!opts.readOnly && meta.getKv(FORGET_KV)) dropObservationDocsLater([]);   // a cleanup a restart interrupted
@@ -2606,6 +2626,9 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   ): { content: string; metadata: Record<string, unknown>; observationMeta: Record<string, unknown> } | null => {
     const result = meta.getChunkById(docId);
     if (!result) return null;
+    // Same hide as search: a Forget deletes the row at once but its index document goes behind the reply (paced), and
+    // an archived duplicate stays hidden; neither may be read back through a chunk id.
+    if (dropArchived([{ metadata: result.chunk.metadata }]).length === 0) return null;
     const skill = result.document.channel === 'skill'
       ? meta.getSkillByDocumentId(result.document.id)
       : null;
@@ -4194,6 +4217,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     orphanSweepStopping = true;
     ivfStopping = true;
     forgetStopping = true;
+    if (forgetRetry) { clearTimeout(forgetRetry); forgetRetry = null; }
     if (tideSweepTimer) clearInterval(tideSweepTimer);
     if (ivfSweepTimer) clearTimeout(ivfSweepTimer);
     clearInterval(ivfFillTimer);

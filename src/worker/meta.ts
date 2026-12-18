@@ -241,6 +241,7 @@ export class MetaStore {
 
   constructor(path: string, opts?: { readonly?: boolean }) {
     this.db = new Database(path, opts?.readonly ? { readonly: true } : undefined);
+    this.db.exec('PRAGMA busy_timeout = 5000;');   // default 0 throws SQLITE_BUSY at once, readers included; see observations-store.ts
     if (!opts?.readonly) {
       this.db.exec('PRAGMA journal_mode = WAL;');
       this.db.exec('PRAGMA synchronous = NORMAL;');   // see observations-store.ts

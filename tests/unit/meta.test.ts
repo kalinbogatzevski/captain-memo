@@ -260,3 +260,10 @@ test('MetaStore — deleteKv removes a key and is a no-op on a missing key', () 
   // Deleting a key that does not exist must not throw.
   expect(() => store.deleteKv('does:not:exist')).not.toThrow();
 });
+
+test('MetaStore waits out a locked database instead of throwing SQLITE_BUSY at once', () => {
+  const m = new MetaStore(':memory:');
+  const v = ((m as unknown as { db: { query(s: string): { get(): Record<string, number> } } }).db.query('PRAGMA busy_timeout').get());
+  expect(Object.values(v)[0]).toBe(5000);
+  m.close();
+});
