@@ -94,4 +94,7 @@ test('threaded worker: creates CONFIG_DIR/worker.token 0600, gates on main, repo
   expect((await fetch(`${base}/stats`, { headers: { ...auth, origin: 'http://localhost:3000' } })).status).toBe(403);
   expect((await fetch(`${base}/shutdown`, { method: 'POST', headers: { ...auth, 'content-type': 'text/plain' }, body: '{}' })).status).toBe(415);
   expect((await fetch(`${base}/health`)).status).toBe(200);   // neither refusal stopped it
+  // What the service managers and the gateway now send: token + JSON. Last, because it stops the worker.
+  const stop = await fetch(`${base}/shutdown`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{}' });
+  expect(stop.status).toBe(200);
 }, 40_000);
