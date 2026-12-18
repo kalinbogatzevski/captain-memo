@@ -397,3 +397,34 @@ test('writeMemory — no credential reaches the frontmatter or the filename; two
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('writeMemory — a type or slug with a path separator is refused; nothing is written outside the target dir', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cm-w-'));
+  const dir = join(root, 'a', 'b', 'memory');
+  try {
+    for (const bad of [
+      { type: 'feedback', slug: '../../../evil' },
+      { type: '../../../evil', slug: 'x' },
+      { type: 'feedback', slug: 'a\\..\\..\\evil' },
+      { type: 'feedback', slug: 'x\u0000y' },
+    ]) {
+      const deps = fullDeps();
+      const res = await writeMemory(
+        { body: 'Planted.', name: 'n', description: 'd', ...bad, projectContext: {}, targetDirOverride: dir },
+        deps as any,
+      );
+      expect(res.ok).toBe(false);
+      expect(deps.ingest.indexFile).not.toHaveBeenCalled();
+    }
+    expect(readdirSync(root)).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('fillFrontmatter — an LLM slug with a path separator falls back to the deterministic slug', async () => {
+  const generate = mock(async () => ({
+    content: [{ type: 'text', text: JSON.stringify({ name: 'N', description: 'D', slug: '../../evil', type: 'decision' }) }],
+    model: 'm',
+  }));
+  const fm = await fillFrontmatter({ body: 'Use Bun here', type: 'decision', projectContext: {} }, generate as any);
+  expect(fm.slug).toBe('use-bun-here');
+});

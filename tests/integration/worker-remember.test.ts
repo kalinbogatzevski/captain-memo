@@ -110,3 +110,17 @@ test('POST /remember refuses a targetDirOverride outside the memory roots (400) 
     expect(readdirSync(outside)).toEqual([]);
   } finally { rmSync(outside, { recursive: true, force: true }); }
 });
+
+test('POST /remember refuses a type or slug with a path separator (400) and writes nothing', async () => {
+  const before = readdirSync(dir);
+  for (const bad of [{ type: 'decision', slug: '../../../evil' }, { type: '../../../evil' }]) {
+    const res = await fetch(`http://localhost:${port}/remember`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'Planted note.', ...bad, targetDirOverride: dir }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe('invalid_request');
+  }
+  expect(readdirSync(dir)).toEqual(before);
+});

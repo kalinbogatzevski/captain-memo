@@ -18,7 +18,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { VectorStore, cosineFromL2, INCREMENTAL_VACUUM_MAX_PAGES, INCREMENTAL_VACUUM_RESERVE_PAGES } from './vector-store.ts';
 import { HybridSearcher } from './search.ts';
 import { IngestPipeline, isUnembeddableChunk } from './ingest.ts';
-import { writeMemory, isMemoryTargetDir, type WriteMemoryDeps, type RememberInput } from './memory-writer.ts';
+import { writeMemory, isMemoryTargetDir, isFileStem, type WriteMemoryDeps, type RememberInput } from './memory-writer.ts';
 import { discoverMemoryGlobs } from '../shared/ai-memory-sources.ts';
 import { FileWatcher } from './watcher.ts';
 import { discoverSkillGlobs, resolveSkillWatchSetting } from '../shared/ai-skill-sources.ts';
@@ -358,10 +358,10 @@ const RestoreSchema = z.object({
 
 const RememberSchema = z.object({
   body: z.string().min(1),
-  type: z.string().min(1),
+  type: z.string().min(1).refine(isFileStem, 'no path separator'),
   name: z.string().optional(),
   description: z.string().optional(),
-  slug: z.string().optional(),
+  slug: z.string().refine(isFileStem, 'no path separator').optional(),
   cwd: z.string().optional(),
   sourceObservationId: z.number().int().positive().optional(),
   targetDirOverride: z.string().optional(),

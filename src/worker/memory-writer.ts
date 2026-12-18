@@ -94,10 +94,14 @@ export function deterministicFrontmatter(body: string, type: string): Frontmatte
   return { name, description, slug: slugify(name) || slugify(type), type };
 }
 
+/** `type` and `slug` become the filename `<prefix>_<slug>.md`, joined onto the target dir: a path separator in either
+ *  (or a control character) would let the caller, or an LLM slug, name a file outside it. */
+export const isFileStem = (s: string): boolean => /^[^/\\\x00-\x1f]+$/.test(s);
+
 const FrontmatterSchema = z.object({
   name: z.string().min(1),
   description: z.string().min(1),
-  slug: z.string().min(1),
+  slug: z.string().min(1).refine(isFileStem),
   type: z.string().min(1),
 });
 
@@ -259,6 +263,9 @@ export async function findNearDuplicate(
 export async function writeMemory(input: RememberInput, deps: WriteMemoryDeps): Promise<WriteMemoryResult> {
   if (!input.body || !input.body.trim()) return { ok: false, reason: 'body is required' };
   if (!input.type || !input.type.trim()) return { ok: false, reason: 'type is required' };
+  if (!isFileStem(input.type) || (input.slug !== undefined && !isFileStem(input.slug))) {
+    return { ok: false, reason: 'type and slug must be plain filename parts (no path separator)' };
+  }
 
   const targetDir = resolveTargetDir(input, deps.rememberDir);
   try {
