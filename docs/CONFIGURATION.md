@@ -546,6 +546,7 @@ Read by `captain-memo accounts pick` from the environment of the shell that runs
 |---|---|---|
 | `CAPTAIN_MEMO_ACCOUNT_RESERVE_PCT` | `15` | Weekly share kept back for your own use: score = (100 − reserve − weekly used %) / hours to the weekly reset. |
 | `CAPTAIN_MEMO_ACCOUNT_STALE_MARGIN_PCT` | `5` | Points added to an account's used % (5-hour and weekly) when its `rate-limits.json` is older than 30 minutes. |
+| `CAPTAIN_MEMO_ACCOUNT_RESERVE_RELEASE_H` | `24` | Hours before a Claude account's weekly reset in which the reserve is free to use, since it would expire unused. `0` turns it off. |
 
 ### Diagnostics and development
 
