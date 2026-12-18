@@ -65,21 +65,36 @@ export function whichBun(): string {
 export function homeOf(user?: string): string {
   const me = (() => { try { return os.userInfo().username; } catch { return process.env.USER ?? ''; } })();
   if (!user || user === me) return os.homedir();
+  // Another user: ask the platform's directory service. With no answer, the conventional layout beats returning an empty
+  // string that silently poisons paths (getent absent, LDAP misconfig, a container).
+  return passwdHome(user) || (isMac ? `/Users/${user}` : isWindows ? os.homedir() : `/home/${user}`);
+}
 
-  // Another user: ask the platform's directory service.
+/** `user`'s home from the directory service (dscl on macOS, getent elsewhere: a name, or a uid), '' when it has none or on
+ *  Windows. Never reads the environment: Bun's os.userInfo() and os.homedir() both echo $USER/$HOME. */
+export function passwdHome(user: string): string {
   if (isMac) {
     // dscl is the macOS equivalent; output is "NFSHomeDirectory: /Users/name".
     const r = spawnSync('dscl', ['.', '-read', `/Users/${user}`, 'NFSHomeDirectory'], { encoding: 'utf-8' });
-    const home = r.status === 0 ? (r.stdout.split(':')[1] ?? '').trim() : '';
-    return home || `/Users/${user}`;
+    return r.status === 0 ? (r.stdout.split(':')[1] ?? '').trim() : '';
   }
-  if (!isWindows) {
-    const r = spawnSync('getent', ['passwd', user], { encoding: 'utf-8' });
-    const home = r.status === 0 ? (r.stdout.split(':')[5] ?? '').trim() : '';
-    if (home) return home;
-    // getent absent or the user is not in passwd (LDAP misconfig, container): the
-    // conventional layout beats returning an empty string that silently poisons paths.
-    return `/home/${user}`;
-  }
-  return os.homedir();
+  if (isWindows) return '';
+  const r = spawnSync('getent', ['passwd', user], { encoding: 'utf-8' });
+  return r.status === 0 ? (r.stdout.split(':')[5] ?? '').trim() : '';
+}
+
+/** Root acting for the user who ran `sudo` (SUDO_USER set and not root). Only then is SUDO_USER trusted. */
+export const actsForSudoUser = (uid: number | null, sudoUser: string | undefined): sudoUser is string =>
+  uid === 0 && !!sudoUser && sudoUser !== 'root';
+
+/** The account a privileged command acts for, gate and target from one identity: root under sudo -> SUDO_USER; root without
+ *  it -> root's own passwd entry, never $USER or $HOME (`su` keeps the caller's, and a root write into that home follows
+ *  whatever symlinks its owner planted); anyone else -> their own account. */
+export function invokingAccount(
+  uid: number | null = typeof process.getuid === 'function' ? process.getuid() : null,
+  sudoUser: string | undefined = process.env.SUDO_USER,
+): { name: string; home: string } {
+  if (actsForSudoUser(uid, sudoUser)) return { name: sudoUser, home: passwdHome(sudoUser) || homeOf(sudoUser) };
+  if (uid === 0) return { name: 'root', home: passwdHome(isMac ? 'root' : '0') || (isMac ? '/var/root' : '/root') };
+  return { name: os.userInfo().username, home: os.homedir() };
 }

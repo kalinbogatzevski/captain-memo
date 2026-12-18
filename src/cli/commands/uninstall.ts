@@ -4,11 +4,11 @@
 // it finds. Does NOT delete ~/.captain-memo (your data) by default — pass
 // --purge for that.
 
-import { existsSync, unlinkSync, lstatSync, rmSync, readdirSync } from 'fs';
+import { existsSync, unlinkSync, lstatSync, rmSync, readdirSync, statSync } from 'fs';
 import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
-import { isWindows, homeOf } from '../../shared/platform.ts';
+import { isWindows, invokingAccount, actsForSudoUser } from '../../shared/platform.ts';
 import { WORKER_ENV_PATH, CONFIG_DIR, DATA_DIR, DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
 import { retireWorkerEnv } from '../../shared/worker-env.ts';
 import { getServiceManager, type ServiceManager, type StopOptions } from '../../services/service-manager/index.ts';
@@ -34,11 +34,9 @@ function ok(s: string): void   { console.log(`  \x1b[32m✓\x1b[0m ${s}`); }
 function info(s: string): void { console.log(`  ${s}`); }
 function warn(s: string): void { console.log(`  \x1b[33m!\x1b[0m ${s}`); }
 
-function realHome(): string {
-  const u = process.env.SUDO_USER ?? process.env.USER ?? '';
-  if (!u) return homedir();
-  return homeOf(u);
-}
+/** The home this uninstall acts on: SUDO_USER's only when root runs under sudo (the same test unwirePlan gates on), root's own
+ *  passwd home for root without it ($USER is never trusted: `su` keeps the caller's), else this user's. */
+const realHome = (): string => invokingAccount().home;
 
 /** Per-user LaunchAgents (macOS). The uninstaller looked only for systemd units and
  *  therefore reported "No Captain Memo install detected. Nothing to do." on a Mac with a
@@ -184,7 +182,17 @@ export function purgeOrKeepData(purge: boolean): void {
  *  removeSystemMode spawns skips it, because the unprivileged parent does it after the child returns. */
 export function unwirePlan(args: string[], uid: number | null, sudoUser: string | undefined): 'skip' | 'as-user' | 'here' {
   if (args.includes('--system-only')) return 'skip';
-  return uid === 0 && !!sudoUser && sudoUser !== 'root' ? 'as-user' : 'here';
+  return actsForSudoUser(uid, sudoUser) ? 'as-user' : 'here';
+}
+
+/** Backstop for the 'here' plan: root edits only a home root owns. A home owned by anyone else (or unreadable) means the
+ *  identity is not what it looks like, and its owner's symlinks would steer root's writes. Returns the refusal, or null. */
+export function rootInForeignHome(uid: number | null, home: string): string | null {
+  if (uid !== 0) return null;
+  let owner: number | null = null;
+  try { owner = statSync(home).uid; } catch { /* missing: refused below */ }
+  return owner === 0 ? null
+    : `refusing to edit ${home} as root: it is ${owner === null ? 'not readable' : `owned by uid ${owner}`}. Run \`captain-memo uninstall\` as that user (or via sudo) to unwire the other AI tools`;
 }
 
 /** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config under `home`. */
@@ -198,10 +206,16 @@ function unwireHome(home: string): void {
 }
 
 function unwireOtherTools(args: string[]): void {
-  const plan = unwirePlan(args, typeof process.getuid === 'function' ? process.getuid() : null, process.env.SUDO_USER);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const plan = unwirePlan(args, uid, process.env.SUDO_USER);
   if (plan === 'skip') return;
   header('Unwiring other AI tools');
-  if (plan === 'here') { unwireHome(realHome()); return; }
+  if (plan === 'here') {
+    const home = realHome(), refusal = rootInForeignHome(uid, home);
+    if (refusal) { warn(refusal); return; }
+    unwireHome(home);
+    return;
+  }
   // The home is passed, not re-derived: sudo sets SUDO_USER to root for the child's own environment.
   const r = runAsUser(process.execPath, [...process.argv.slice(1), '--unwire-only', `--unwire-home=${realHome()}`]);
   if (r.status !== 0) warn(`could not unwire the other AI tools as ${process.env.SUDO_USER}; run \`captain-memo uninstall\` once as that user (without sudo) to finish`);

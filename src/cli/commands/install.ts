@@ -21,7 +21,7 @@ import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
 import { printMiniBanner } from '../banner.ts';
-import { isWindows, isMac, homeOf, totalMemGb, diskFreeGb, whichBun as probeBun } from '../../shared/platform.ts';
+import { isWindows, isMac, homeOf, invokingAccount, totalMemGb, diskFreeGb, whichBun as probeBun } from '../../shared/platform.ts';
 import { ensureExtensionCapableSqlite } from '../../shared/sqlite-extensions.ts';
 import { WORKER_ENV_PATH, CONFIG_DIR, LOGS_DIR, DATA_DIR, DEFAULT_WORKER_PORT, DEFAULT_CODEX_MODEL, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_CODE_MODEL, AGY_CHILD_ENV } from '../../shared/paths.ts';
 import { backupWorkerEnv, restoreWorkerEnvBackup } from '../../shared/worker-env.ts';
@@ -511,9 +511,9 @@ function realUserAndGroup(): { user: string; group: string; home: string } {
     const u = process.env.USERNAME ?? process.env.USER ?? '';
     return { user: u, group: u, home: homedir() };
   }
-  const u = process.env.SUDO_USER ?? process.env.USER ?? '';
-  if (!u) fail('Cannot determine the real user (SUDO_USER unset).');
-  const home = homeOf(u);
+  // SUDO_USER only for root under sudo; root without it installs for root, never for $USER (`su` keeps the caller's, and
+  // grantMcpPermissions would then write that user's ~/.claude as root).
+  const { name: u, home } = invokingAccount();
   // group = primary group of user
   const groupId = spawnSync('id', ['-gn', u], { encoding: 'utf-8' }).stdout.trim();
   return { user: u, group: groupId || u, home: home.trim() };

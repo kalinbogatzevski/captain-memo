@@ -41,27 +41,51 @@ test('purgeData removes the given data dir, and is a no-op when it is already go
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('without --purge the kept-data line names the invoking user\'s dir, not the HOME sudo reset to root\'s', () => {
-  // Another account stands in for the invoker (we are not root here): its passwd home must win over HOME. A subprocess so
-  // DATA_DIR (computed at import from HOME) sees the different HOME.
-  const invoker = 'daemon';
-  const g = Bun.spawnSync(['getent', 'passwd', invoker]);
-  const invokerHome = g.exitCode === 0 ? g.stdout.toString().split(':')[5]?.trim() : '';
-  if (!invokerHome) return; // no getent / no such account: nothing to compare against
-  const fakeHome = mkdtempSync(join(tmpdir(), 'cm-roothome-'));
-  const env: Record<string, string | undefined> = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, SUDO_USER: invoker };
-  delete env.CAPTAIN_MEMO_DATA_DIR;
-  const mod = JSON.stringify(join(import.meta.dir, '../../src/cli/commands/uninstall.ts'));
-  const r = Bun.spawnSync(['bun', '-e', `import { purgeOrKeepData } from ${mod}; purgeOrKeepData(false);`], { env, timeout: 60000 });
-  const out = r.stdout.toString();
-  rmSync(fakeHome, { recursive: true, force: true });
-  expect(out).toContain(join(invokerHome, '.captain-memo'));
-  expect(out).not.toContain(fakeHome);
+// realHome() was SUDO_USER ?? USER while unwirePlan gated on uid 0 + SUDO_USER: root with no SUDO_USER but a user's USER (`su`)
+// took the 'here' plan and edited that user's home as root. Gate and target now come from one identity (invokingAccount).
+import { invokingAccount } from '../../src/shared/platform.ts';
+import { homedir } from 'os';
+const passwd = (who: string): string => { const g = Bun.spawnSync(['getent', 'passwd', who]); return g.exitCode === 0 ? g.stdout.toString().split(':')[5]?.trim() ?? '' : ''; };
+
+test('root under sudo acts for SUDO_USER (its passwd home, and the unwire runs as that user)', () => {
+  const daemonHome = passwd('daemon');
+  if (!daemonHome) return;   // no getent / no such account
+  expect(invokingAccount(0, 'daemon')).toEqual({ name: 'daemon', home: daemonHome });
+  expect(unwirePlan([], 0, 'daemon')).toBe('as-user');
+});
+
+test('root without SUDO_USER acts for root\'s own passwd home, whatever $USER and $HOME say', () => {
+  const rootHome = passwd('0');
+  if (!rootHome) return;
+  const saved = { USER: process.env.USER, HOME: process.env.HOME };
+  process.env.USER = 'daemon'; process.env.HOME = tmpdir();
+  try {
+    expect(invokingAccount(0, undefined)).toEqual({ name: 'root', home: rootHome });
+    expect(invokingAccount(0, 'root').home).toBe(rootHome);
+    expect(unwirePlan([], 0, undefined)).toBe('here');
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+});
+
+test('a non-root user keeps its own home, SUDO_USER or not', () => {
+  if (process.getuid?.() === 0) return;
+  expect(invokingAccount(process.getuid!(), 'daemon').home).toBe(homedir());
+  expect(invokingAccount(null, undefined).home).toBe(homedir());   // Windows: no uid
+});
+
+test('backstop: root refuses to edit a home root does not own; anyone else, or a root-owned home, passes', () => {
+  const mine = mkdtempSync(join(tmpdir(), 'cm-foreign-'));
+  try {
+    if (process.getuid?.() !== 0) expect(rootInForeignHome(0, mine)).toMatch(/refusing to edit .* as root: it is owned by uid \d+/);
+    expect(rootInForeignHome(0, join(mine, 'missing'))).toMatch(/not readable/);
+    expect(rootInForeignHome(1000, mine)).toBeNull();
+    expect(rootInForeignHome(null, mine)).toBeNull();
+    expect(rootInForeignHome(0, '/')).toBeNull();
+  } finally { rmSync(mine, { recursive: true, force: true }); }
 });
 
 // Under sudo the unwire step edited the invoking user's dotfiles as root (a symlink in ~/.cursor, ~/.codex ... is then followed
 // by a root write). It runs as SUDO_USER, once: the unprivileged parent does it, the `sudo ... --system-only` child does not.
-import { unwirePlan, uninstallCommand } from '../../src/cli/commands/uninstall.ts';
+import { unwirePlan, uninstallCommand, rootInForeignHome } from '../../src/cli/commands/uninstall.ts';
 
 test('unwirePlan: root under sudo hands the unwire to SUDO_USER; the --system-only child skips it; anyone else does it in place', () => {
   expect(unwirePlan(['--purge'], 0, 'kalin')).toBe('as-user');
