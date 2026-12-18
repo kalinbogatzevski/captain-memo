@@ -9,9 +9,10 @@ import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
 import { isWindows, homeOf } from '../../shared/platform.ts';
-import { WORKER_ENV_PATH, CONFIG_DIR, DATA_DIR } from '../../shared/paths.ts';
+import { WORKER_ENV_PATH, CONFIG_DIR, DATA_DIR, DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
 import { retireWorkerEnv } from '../../shared/worker-env.ts';
-import { getServiceManager } from '../../services/service-manager/index.ts';
+import { getServiceManager, type ServiceManager, type StopOptions } from '../../services/service-manager/index.ts';
+import { unwireCrossAi } from '../cross-ai-unwire.ts';
 import { getEmbedderInstaller } from '../../services/embedder-installer/index.ts';
 import { markPluginRemoved } from '../plugin-cache-refresh.ts';
 
@@ -148,6 +149,33 @@ function removePlugin(): void {
   }
 }
 
+/** Stop a Scheduled Task's process, then unregister the task. Unregistering alone leaves the running worker holding its port
+ *  and its SQLite files (Unregister-ScheduledTask does not end a running instance), so a reinstall or a purge ran against a live
+ *  process. A stop that fails (task not installed, not running) is fine: the removal below is idempotent. */
+export async function stopAndRemoveTask(sm: ServiceManager, name: string, stop?: StopOptions): Promise<void> {
+  try { await sm.stop(name, stop); } catch { /* not installed or not running */ }
+  await sm.remove(name);
+}
+
+/** Delete the data dir (the --purge step of every platform). */
+export function purgeData(dir: string = DATA_DIR): void {
+  header('Purging data');
+  if (!existsSync(dir)) return;
+  try { rmSync(dir, { recursive: true, force: true }); ok(`removed ${dir}`); }
+  catch { warn(`could not remove ${dir}`); }
+}
+
+/** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config. */
+function unwireOtherTools(): void {
+  header('Unwiring other AI tools');
+  let touched = false;
+  for (const r of unwireCrossAi({ home: realHome() })) {
+    for (const what of r.removed) { ok(`${r.tool}: removed ${what}`); touched = true; }
+    for (const what of r.left) { warn(`${r.tool}: left ${what}`); touched = true; }
+  }
+  if (!touched) info('no other AI tool has Captain Memo entries');
+}
+
 // Windows removal — Scheduled Tasks instead of systemd, no sudo/userdel, NTFS
 // CLI shim instead of a symlink. Best-effort on every step so one failure
 // (e.g. a task already gone) never blocks the rest of the teardown.
@@ -156,14 +184,16 @@ async function removeWindows(purge: boolean): Promise<void> {
 
   header('Removing Captain Memo (Windows)');
 
-  // Worker Scheduled Task. remove() unregisters; tolerate "already gone".
-  try { await sm.remove('captain-memo-worker'); ok('removed worker Scheduled Task'); }
-  catch { warn('could not remove worker Scheduled Task (may not exist)'); }
-
-  // Watchdog Scheduled Task (autonomous zombie recovery; installed alongside the
-  // worker since v0.2.15). Tolerate "already gone" on older installs.
-  try { await sm.remove('captain-memo-watchdog'); ok('removed watchdog Scheduled Task'); }
+  // Watchdog first (autonomous zombie recovery; installed alongside the worker since v0.2.15): while it lives it relaunches the
+  // worker every few minutes, so it must be gone before the worker is stopped. Tolerate "already gone" on older installs.
+  try { await stopAndRemoveTask(sm, 'captain-memo-watchdog'); ok('removed watchdog Scheduled Task'); }
   catch { warn('could not remove watchdog Scheduled Task (may not exist)'); }
+
+  // Worker Scheduled Task: stop it for real (graceful /shutdown, then the port owner is killed) BEFORE unregistering, as the
+  // Linux/macOS paths stop their units. remove() alone left the worker running with its database files open.
+  const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
+  try { await stopAndRemoveTask(sm, 'captain-memo-worker', { graceful: true, force: true, port }); ok('removed worker Scheduled Task'); }
+  catch { warn('could not remove worker Scheduled Task (may not exist)'); }
 
   // Embedder (local-sidecar only). Present if its task is registered or the
   // install dir survives. ServiceManager owns the task; EmbedderInstaller.remove
@@ -173,7 +203,7 @@ async function removeWindows(purge: boolean): Promise<void> {
   try { embedTaskPresent = (await sm.status('captain-memo-embed')) !== 'not-installed'; }
   catch { /* treat as absent */ }
   if (embedTaskPresent || existsSync(embedDir)) {
-    try { await sm.remove('captain-memo-embed'); ok('removed embed Scheduled Task'); }
+    try { await stopAndRemoveTask(sm, 'captain-memo-embed'); ok('removed embed Scheduled Task'); }
     catch { warn('could not remove embed Scheduled Task (may not exist)'); }
     if (existsSync(embedDir)) {
       try { await getEmbedderInstaller().remove(embedDir); ok(`removed ${embedDir}`); }
@@ -202,13 +232,10 @@ async function removeWindows(purge: boolean): Promise<void> {
   }
 
   removePlugin();
+  unwireOtherTools();
 
   if (purge) {
-    header('Purging data');
-    if (existsSync(DATA_DIR)) {
-      try { rmSync(DATA_DIR, { recursive: true, force: true }); ok(`removed ${DATA_DIR}`); }
-      catch { warn(`could not remove ${DATA_DIR}`); }
-    }
+    purgeData();
   } else {
     info(`(your indexed data at ${DATA_DIR} is preserved; pass --purge to remove it too)`);
   }
@@ -241,26 +268,21 @@ With    --purge: also deletes ~/.captain-memo/ entirely.`);
   }
 
   const found = detectInstalls();
-  if (!found.user && !found.system) {
-    info('No Captain Memo install detected. Nothing to do.');
-    return 0;
-  }
+  // No service file is no reason to stop: the shim, the plugin, the other tools' entries and --purge's data dir are separate
+  // things a half-removed install can still have (this returned "Nothing to do" and left --purge undone).
+  if (!found.user && !found.system) info('No service files found; checking the CLI shim, plugin, other AI tools and data anyway.');
 
   if (found.user && !systemOnly) removeUserMode();
   if (found.system && !userOnly) removeSystemMode();
 
   removeCliShim();
   removePlugin();
+  unwireOtherTools();
 
   if (purge) {
-    header('Purging data');
-    const dataDir = join(realHome(), '.captain-memo');
-    if (existsSync(dataDir)) {
-      rmSync(dataDir, { recursive: true, force: true });
-      ok(`removed ${dataDir}`);
-    }
+    purgeData();
   } else {
-    info(`(your indexed data at ~/.captain-memo/ is preserved; pass --purge to remove it too)`);
+    info(`(your indexed data at ${DATA_DIR} is preserved; pass --purge to remove it too)`);
   }
 
   console.log();
