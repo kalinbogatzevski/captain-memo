@@ -111,7 +111,7 @@ test('already current: nothing applied, nothing restarted, stamp written clean',
 });
 
 test('a dirty tree is reported as blocked and the worker is left alone', async () => {
-  const { port, calls } = scriptPort({ ...NEWER, 'git status --porcelain': ok(' M src/x.ts\n') });
+  const { port, calls } = scriptPort({ ...NEWER, 'git status --porcelain --untracked-files=no': ok(' M src/x.ts\n') });
   const out = await runAutoUpdatePass(deps(port));
   expect(out.kind === 'blocked' && out.res.code).toBe('dirty_tree');
   expect(calls.some((c) => c.startsWith('git merge --ff-only'))).toBe(false);
@@ -181,7 +181,7 @@ test('the stamp, lock and skip files the pass uses sit in the data dir under the
 // and the check has already used the hourly slot, so SessionStart's own pass is not due and said nothing. The prompt hook leaves
 // the result for SessionStart (recordUnshownOutcome / takeUnshownOutcome).
 test('a refused check the prompt hook consumed is not lost: the slot is used, so SessionStart\'s own pass says nothing, and the left record is announced once', async () => {
-  const blocked = await runAutoUpdatePass(deps(scriptPort({ ...NEWER, 'git status --porcelain': ok(' M src/x.ts\n') }).port));
+  const blocked = await runAutoUpdatePass(deps(scriptPort({ ...NEWER, 'git status --porcelain --untracked-files=no': ok(' M src/x.ts\n') }).port));
   expect(blocked.kind).toBe('blocked');
   recordUnshownOutcome(blocked);
   expect(await runAutoUpdatePass(deps(scriptPort(NEWER).port))).toEqual({ kind: 'none' });   // the reason the record is needed

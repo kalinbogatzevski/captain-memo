@@ -172,7 +172,7 @@ export function applyUpdateToRef(port: UpdaterPort, installDir: string, ref: str
   if (!isSafeRefName(ref)) return { ok: false, from: fromVersion, code: 'pull_failed', reason: 'unsafe ref name' };  // defense-in-depth
   resetBuildOutput(port, installDir);
 
-  const status = port.run(['git', 'status', '--porcelain'], installDir);
+  const status = port.run(['git', 'status', '--porcelain', '--untracked-files=no'], installDir);
   if (status.code !== 0) return { ok: false, from: fromVersion, code: 'dirty_tree', reason: 'git status failed' };
   if (status.stdout.trim().length > 0) return { ok: false, from: fromVersion, code: 'dirty_tree', reason: 'working tree not clean — refusing to auto-update over local edits' };
 

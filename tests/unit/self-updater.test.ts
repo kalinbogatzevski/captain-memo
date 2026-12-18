@@ -121,7 +121,7 @@ test('pickUpdateTarget refuses a detached HEAD (advances a branch pointer, never
 test('applyUpdateToRef fast-forwards a clean checkout and reports the new version', () => {
   const { port, calls } = scriptPort({
     'git rev-parse --show-toplevel': { code: 0, stdout: '/repo', stderr: '' },
-    'git status --porcelain': { code: 0, stdout: '', stderr: '' },       // clean
+    'git status --porcelain --untracked-files=no': { code: 0, stdout: '', stderr: '' },       // clean
     'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'master', stderr: '' },
     'git merge --ff-only v0.24.2': { code: 0, stdout: '', stderr: '' },
   }, '0.24.2');
@@ -134,7 +134,7 @@ test('applyUpdateToRef fast-forwards a clean checkout and reports the new versio
 test('applyUpdateToRef REFUSES a dirty work-tree (never clobbers local edits)', () => {
   const { port } = scriptPort({
     'git rev-parse --show-toplevel': { code: 0, stdout: '/repo', stderr: '' },
-    'git status --porcelain': { code: 0, stdout: ' M src/foo.ts', stderr: '' },   // dirty
+    'git status --porcelain --untracked-files=no': { code: 0, stdout: ' M src/foo.ts', stderr: '' },   // dirty
   });
   const r = applyUpdateToRef(port, '/repo', 'v0.24.2', '0.24.0');
   expect(r.ok).toBe(false);
@@ -144,7 +144,7 @@ test('applyUpdateToRef REFUSES a dirty work-tree (never clobbers local edits)', 
 test('applyUpdateToRef refuses a detached HEAD', () => {
   const { port } = scriptPort({
     'git rev-parse --show-toplevel': { code: 0, stdout: '/repo', stderr: '' },
-    'git status --porcelain': { code: 0, stdout: '', stderr: '' },
+    'git status --porcelain --untracked-files=no': { code: 0, stdout: '', stderr: '' },
     'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'HEAD', stderr: '' },
   });
   expect(applyUpdateToRef(port, '/repo', 'v0.24.2', '0.24.0').code).toBe('detached_head');
@@ -153,7 +153,7 @@ test('applyUpdateToRef refuses a detached HEAD', () => {
 test('applyUpdateToRef surfaces a failed fast-forward (diverged) rather than forcing it', () => {
   const { port } = scriptPort({
     'git rev-parse --show-toplevel': { code: 0, stdout: '/repo', stderr: '' },
-    'git status --porcelain': { code: 0, stdout: '', stderr: '' },
+    'git status --porcelain --untracked-files=no': { code: 0, stdout: '', stderr: '' },
     'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'master', stderr: '' },
     'git merge --ff-only': { code: 1, stdout: '', stderr: 'Not possible to fast-forward' },
   });
@@ -192,7 +192,7 @@ test('runAutoUpdate flags installFailed when the ff succeeds but bun install fai
     'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'master', stderr: '' },
     'git ls-remote --tags origin': LSREMOTE(['v0.24.2']),
     'git merge-base --is-ancestor': { code: 0, stdout: '', stderr: '' },
-    'git status --porcelain': { code: 0, stdout: '', stderr: '' },
+    'git status --porcelain --untracked-files=no': { code: 0, stdout: '', stderr: '' },
     'git rev-parse HEAD': { code: 0, stdout: 'oldsha', stderr: '' },
     'git merge --ff-only v0.24.2': { code: 0, stdout: '', stderr: '' },
     '/bun install': FAIL,   // deps step fails
@@ -280,4 +280,42 @@ test('update stamp round-trips delay and failures; an old timestamp-only stamp p
   expect(parseUpdateStamp(text)).toEqual({ delayMs: 4_012_346, failures: 2 });
   expect(parseUpdateStamp('2026-09-30T08:00:00.000Z\n')).toEqual({ delayMs: null, failures: 0 });
   expect(parseUpdateStamp('')).toEqual({ delayMs: null, failures: 0 });
+});
+
+// Untracked files (a spec draft, a __pycache__) do not block an update. REAL git: one beside the update is kept,
+// and one at a path the release adds makes git's own ff refuse, so nothing is overwritten.
+test('applyUpdateToRef (real git): untracked files do not block; one the release would overwrite stops the merge', async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('fs');
+  const { join } = await import('path');
+  const { tmpdir } = await import('os');
+  const root = mkdtempSync(join(tmpdir(), 'cm-untracked-'));
+  try {
+    const run = (argv: string[], cwd: string): ExecResult => {
+      const r = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...argv.slice(1)], { cwd, stdout: 'pipe', stderr: 'pipe' });
+      return { code: r.exitCode ?? 1, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+    };
+    const git = (...args: string[]) => { const r = run(['git', ...args], root); if (r.code !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`); };
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(root, 'package.json'), '{"version":"1.0.0"}\n'); git('add', '.'); git('commit', '-qm', 'one');
+    writeFileSync(join(root, 'package.json'), '{"version":"1.0.1"}\n'); writeFileSync(join(root, 'new.md'), 'release\n');
+    git('add', '.'); git('commit', '-qm', 'two'); git('tag', 'v1.0.1'); git('reset', '-q', '--hard', 'HEAD~1');
+    const port: UpdaterPort = {
+      run,
+      readPackageVersion: (d) => JSON.parse(readFileSync(join(d, 'package.json'), 'utf8')).version,
+      readPackageName: () => 'captain-memo',
+    };
+
+    writeFileSync(join(root, 'new.md'), 'my draft\n');                     // untracked, at a path the release adds
+    const clash = applyUpdateToRef(port, root, 'v1.0.1', '1.0.0');
+    expect(clash.ok).toBe(false);
+    expect(clash.code).toBe('pull_failed');
+    expect(readFileSync(join(root, 'new.md'), 'utf8')).toBe('my draft\n');
+
+    rmSync(join(root, 'new.md'));
+    writeFileSync(join(root, 'draft.md'), 'my spec\n');                     // untracked, beside the update
+    const r = applyUpdateToRef(port, root, 'v1.0.1', '1.0.0');
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(root, 'draft.md'), 'utf8')).toBe('my spec\n');
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('1.0.1');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
