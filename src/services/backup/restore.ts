@@ -11,6 +11,7 @@ import { workerPost, workerGetOptional, WorkerCallError } from '../../cli/client
 import { DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
 import { acquireVacuumLock, releaseVacuumLock, VACUUM_PAUSED_LINE } from '../../shared/vacuum-lock.ts';
 import { roomShortfall } from './space.ts';
+import { listArchiveMembers, type ArchiveMember } from './archive-list.ts';
 
 const WORKER_SERVICE = 'captain-memo-worker';
 
@@ -68,6 +69,35 @@ export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () =
   }
 }
 
+const memberName = (p: string): string => p.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+const safeMemberName = (n: string): boolean => n !== '' && !n.startsWith('/') && !/^[A-Za-z]:/.test(n) && !n.split(/[\\/]/).includes('..');
+
+/** Bytes the restore will extract, from the archive's REAL member sizes. The manifest is part of the untrusted archive, so
+ *  it is only checked against them: every file member must be one it lists (manifest.json aside), every declared size
+ *  must be a non-negative safe integer and equal the member's real size, and no path may leave the stage dir. */
+export function restoreNeed(members: ArchiveMember[], manifest: BackupManifest): number {
+  const declared = new Map<string, number>();
+  for (const f of manifest.files) {
+    const n = typeof f?.path === 'string' ? memberName(f.path) : '';
+    if (!safeMemberName(n)) throw new RestoreError(`manifest lists an unsafe path: ${String((f as { path?: unknown })?.path)}`);
+    if (typeof f.size !== 'number' || !Number.isSafeInteger(f.size) || f.size < 0) throw new RestoreError(`manifest size for ${n} is not a non-negative integer`);
+    declared.set(n, f.size);
+  }
+  let need = 0;
+  for (const m of members) {
+    const n = memberName(m.path);
+    if (m.kind === 'dir') continue;
+    if (m.kind === 'other') throw new RestoreError(`archive member ${n} is not a regular file`);
+    if (!safeMemberName(n)) throw new RestoreError(`archive member has an unsafe path: ${m.path}`);
+    if (n !== 'manifest.json') {
+      if (!declared.has(n)) throw new RestoreError(`archive member not listed in its manifest: ${n}`);
+      if (declared.get(n) !== m.size) throw new RestoreError(`manifest size for ${n} is ${declared.get(n)} but the archive holds ${m.size} bytes`);
+    }
+    need += m.size;
+  }
+  return need;
+}
+
 export async function restoreBackup(archivePath: string, opts: RestoreOptions = {}): Promise<RestoreResult> {
   const startWorker = opts.startWorker ?? true;
   const dataDir = resolveDataDir();
@@ -79,7 +109,7 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
   mkdirSync(dataDir, { recursive: true });
   const lockPath = join(dataDir, '.vacuum.lock');
   const manifest = await readManifestFromArchive(archivePath);   // throws on a non-archive
-  const short = roomShortfall(dataDir, manifest.files.reduce((n, f) => n + (Number.isFinite(f.size) ? f.size : 0), 0));
+  const short = roomShortfall(dataDir, restoreNeed(await listArchiveMembers(archivePath), manifest));
   if (short) throw new RestoreError(short);
   const tmp = mkdtempSync(join(dataDir, '.cm-restore-stage-'));
   try {
