@@ -139,7 +139,7 @@ function writeAtomic(path: string, text: string): void {
   const target = realpathSync(path);
   const tmp = `${target}.tmp-${process.pid}`;
   try {
-    writeFileSync(tmp, text, { mode: statSync(target).mode & 0o777 });
+    writeFileSync(tmp, text, { mode: statSync(target).mode & 0o777, flag: 'wx' });   // exclusive: a planted file or link at the temp name is not followed
     chmodSync(tmp, statSync(target).mode & 0o777);   // writeFileSync's mode is cut by the umask
     renameSync(tmp, target);
   } catch (e) { try { unlinkSync(tmp); } catch { /* never written */ } throw e; }
