@@ -40,3 +40,21 @@ test('purgeData removes the given data dir, and is a no-op when it is already go
   expect(() => purgeData(dir)).not.toThrow();
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('without --purge the kept-data line names the invoking user\'s dir, not the HOME sudo reset to root\'s', () => {
+  // Another account stands in for the invoker (we are not root here): its passwd home must win over HOME. A subprocess so
+  // DATA_DIR (computed at import from HOME) sees the different HOME.
+  const invoker = 'daemon';
+  const g = Bun.spawnSync(['getent', 'passwd', invoker]);
+  const invokerHome = g.exitCode === 0 ? g.stdout.toString().split(':')[5]?.trim() : '';
+  if (!invokerHome) return; // no getent / no such account: nothing to compare against
+  const fakeHome = mkdtempSync(join(tmpdir(), 'cm-roothome-'));
+  const env: Record<string, string | undefined> = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, SUDO_USER: invoker };
+  delete env.CAPTAIN_MEMO_DATA_DIR;
+  const mod = JSON.stringify(join(import.meta.dir, '../../src/cli/commands/uninstall.ts'));
+  const r = Bun.spawnSync(['bun', '-e', `import { purgeOrKeepData } from ${mod}; purgeOrKeepData(false);`], { env, timeout: 60000 });
+  const out = r.stdout.toString();
+  rmSync(fakeHome, { recursive: true, force: true });
+  expect(out).toContain(join(invokerHome, '.captain-memo'));
+  expect(out).not.toContain(fakeHome);
+});

@@ -171,6 +171,12 @@ export function purgeData(dir: string = DATA_DIR): void {
   catch { warn(`could not remove ${dir}`); }
 }
 
+/** The data step every platform ends with: --purge deletes the data dir, otherwise say where it was kept. */
+export function purgeOrKeepData(purge: boolean): void {
+  if (purge) purgeData(dataDirToPurge());
+  else info(`(your indexed data at ${dataDirToPurge()} is preserved; pass --purge to remove it too)`);
+}
+
 /** Take Captain Memo's MCP entries, native hooks and skill copies back out of every other AI tool's config. */
 function unwireOtherTools(): void {
   header('Unwiring other AI tools');
@@ -240,11 +246,7 @@ async function removeWindows(purge: boolean): Promise<void> {
   removePlugin();
   unwireOtherTools();
 
-  if (purge) {
-    purgeData(dataDirToPurge());
-  } else {
-    info(`(your indexed data at ${dataDirToPurge()} is preserved; pass --purge to remove it too)`);
-  }
+  purgeOrKeepData(purge);
 
   console.log();
   ok('Captain Memo uninstalled.');
@@ -285,11 +287,7 @@ With    --purge: also deletes ~/.captain-memo/ entirely.`);
   removePlugin();
   unwireOtherTools();
 
-  if (purge) {
-    purgeData();
-  } else {
-    info(`(your indexed data at ${DATA_DIR} is preserved; pass --purge to remove it too)`);
-  }
+  purgeOrKeepData(purge);
 
   console.log();
   ok('Captain Memo uninstalled.');
