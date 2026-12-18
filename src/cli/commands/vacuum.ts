@@ -51,7 +51,7 @@ export function vacuumRoom(db: Database, free: number): { room: boolean; need: n
 }
 
 /** Free bytes on the file system holding `dir`; throws where the platform cannot say. */
-function freeBytesOn(dir: string): number {
+export function freeBytesOn(dir: string): number {
   const s = statfsSync(dir);
   return Number(s.bavail) * Number(s.bsize);
 }

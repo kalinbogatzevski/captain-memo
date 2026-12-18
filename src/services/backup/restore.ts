@@ -1,7 +1,6 @@
 // src/services/backup/restore.ts
 import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, copyFileSync, statSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { tmpdir } from 'os';
 import {
   extractArchive, readManifestFromArchive, readVecDimension, countRows, backupStamp,
 } from './snapshot.ts';
@@ -10,6 +9,8 @@ import { resolveDataDir, resolveConfigDir } from './create.ts';
 import { getServiceManager } from '../service-manager/index.ts';
 import { workerPost, workerGetOptional, WorkerCallError } from '../../cli/client.ts';
 import { DEFAULT_WORKER_PORT } from '../../shared/paths.ts';
+import { acquireVacuumLock, releaseVacuumLock, VACUUM_PAUSED_LINE } from '../../shared/vacuum-lock.ts';
+import { roomShortfall } from './space.ts';
 
 const WORKER_SERVICE = 'captain-memo-worker';
 
@@ -44,16 +45,40 @@ async function targetEmbedder(dataDir: string): Promise<EmbedderIdentity> {
   return { model, dimension };
 }
 
+/** Does anything still hold `port`? Any HTTP answer counts, a 503 too, and so does a connection that is accepted but never
+ *  answered (an orphaned socket holder); only a refused connection means the port is free. */
+async function portAnswers(port: number): Promise<boolean> {
+  try { await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3_000) }); return true; }
+  catch (e) { return (e as Error).name === 'TimeoutError'; }
+}
+
+/** Stop the worker before its files are swapped. A stop that throws is tolerated only when the worker is really gone (unit
+ *  absent, already down): if the port still answers, swapping databases under it would corrupt them, so refuse. */
+export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () => Promise<boolean>, port: number): Promise<void> {
+  try { await stop(); } catch (e) {
+    if (await answers()) {
+      throw new RestoreError(`could not stop the worker (${(e as Error).message}) and :${port} still answers; refusing to replace its databases under it. `
+        + 'Stop it (captain-memo stop, or systemctl --user stop captain-memo-worker), then re-run the restore.');
+    }
+  }
+}
+
 export async function restoreBackup(archivePath: string, opts: RestoreOptions = {}): Promise<RestoreResult> {
   const startWorker = opts.startWorker ?? true;
   const dataDir = resolveDataDir();
   const configDir = resolveConfigDir();
 
   // ── Phase A: validate everything BEFORE touching the target ──
-  const tmp = mkdtempSync(join(tmpdir(), 'cm-restore-stage-'));
+  // Staged under the data dir, not os.tmpdir(): the corpus fits there by definition (it is what is being replaced), a /tmp
+  // tmpfs need not hold it, and Phase B can then rename the databases into place instead of copying them across file systems.
+  mkdirSync(dataDir, { recursive: true });
+  const lockPath = join(dataDir, '.vacuum.lock');
+  const manifest = await readManifestFromArchive(archivePath);   // throws on a non-archive
+  const short = roomShortfall(dataDir, manifest.files.reduce((n, f) => n + (Number.isFinite(f.size) ? f.size : 0), 0));
+  if (short) throw new RestoreError(short);
+  const tmp = mkdtempSync(join(dataDir, '.cm-restore-stage-'));
   try {
-    await extractArchive(archivePath, tmp);                     // throws on a non-archive
-    const manifest = await readManifestFromArchive(archivePath);
+    await extractArchive(archivePath, tmp);
     for (const f of manifest.files) {
       const abs = join(tmp, f.path);
       if (!existsSync(abs)) throw new RestoreError(`archive missing listed file: ${f.path}`);
@@ -72,10 +97,15 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
     }
 
     // ── Phase B: mutate the target (worker down) ──
+    // The vacuum lock is held for the whole swap: the self-heal / auto-update paths skip a start while it is live, and a worker
+    // that does start waits for it before opening a database (shared/vacuum-lock.ts). Without it a restart between the stop
+    // and the last rename opened half-swapped files. Released before Phase C, which starts the worker itself.
+    const lock = acquireVacuumLock(lockPath);
+    if (!lock.ok) throw new RestoreError(`${VACUUM_PAUSED_LINE} (pid ${lock.holder.pid} since ${lock.holder.started_at}): wait for it to finish, then re-run the restore.`);
     const sm = getServiceManager();
-    if (startWorker) { try { await sm.stop(WORKER_SERVICE, { graceful: true, port: DEFAULT_WORKER_PORT }); } catch { /* may be down */ } }
+    const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
+    if (startWorker) await stopWorkerForSwap(() => sm.stop(WORKER_SERVICE, { graceful: true, port }), () => portAnswers(port), port);
 
-    mkdirSync(dataDir, { recursive: true });
     mkdirSync(configDir, { recursive: true });
 
     // Move current durable files aside (recoverable rollback).
@@ -131,6 +161,8 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
       vectorsRebuilt = true;
     }
 
+    releaseVacuumLock(lockPath);   // the swap is done: the worker may open the databases now
+
     // ── Phase C: bring the worker back; rebuild vectors if needed ──
     if (startWorker) {
       await sm.start(WORKER_SERVICE);
@@ -152,6 +184,7 @@ export async function restoreBackup(archivePath: string, opts: RestoreOptions = 
       },
     };
   } finally {
+    releaseVacuumLock(lockPath);   // a throw mid-swap (no-op after the release above, or when another process holds it)
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best-effort */ }
   }
 }
