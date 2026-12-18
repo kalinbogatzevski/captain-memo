@@ -335,6 +335,7 @@ export async function startThreadedWorker(port: number): Promise<WorkerHandle> {
       if (token === 'saturated') {
         // Every reader is busy and the wait window elapsed. We do NOT spill to the writer (that
         // would risk the heartbeat); the read degrades to 503 so the caller can retry or skip recall.
+        console.error(`[worker] read ${url.pathname} refused: readers_saturated`);   // was silent
         return Response.json({ error: 'readers_saturated' }, { status: 503 });
       }
       // /inject/context is the hook's hot path and it FAILS OPEN, so a miss is invisible unless we
@@ -349,6 +350,7 @@ export async function startThreadedWorker(port: number): Promise<WorkerHandle> {
         // FAILURES COUNT TOO (spec 4.1): dropping a thread_rpc_timeout would flatter the p50 at
         // exactly the moment the hook is actually losing turns.
         if (injectStart) recordInject(wire.body, null, Date.now() - injectStart, true);
+        console.error(`[worker] read ${url.pathname} on reader ${token} failed: ${(e as Error).message}`);   // was silent
         return Response.json({ error: (e as Error).message }, { status: 503 });
       } finally {
         pool.release(token);
