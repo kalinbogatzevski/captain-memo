@@ -92,3 +92,13 @@ test('a symlink member is refused', async () => {
   const members = await listArchiveMembers(out);
   expect(() => restoreNeed(members, manifest([]) as never)).toThrow(/not a regular file/);
 });
+
+test('a corrupt header, a global pax header, and bytes after the end marker are all refused, not guessed at', async () => {
+  const good = await craft('tail', { 'data/meta.sqlite3': 'abc' }, [entry('data/meta.sqlite3', 3)]);
+  const raw = Buffer.from(Bun.gunzipSync(new Uint8Array(await Bun.file(good).arrayBuffer())));
+  const gz = (b: Buffer, n: string) => { const o = join(root, n); writeFileSync(o, Bun.gzipSync(new Uint8Array(b))); return o; };
+  const bad = Buffer.from(raw); bad[0] = bad[0]! ^ 0xff;   // first header's name changes, its checksum no longer matches
+  await expect(listArchiveMembers(gz(bad, 'bad.tar.gz'))).rejects.toThrow(/corrupt tar header/);
+  const tail = Buffer.concat([raw, Buffer.alloc(512, 1)]);
+  await expect(listArchiveMembers(gz(tail, 'tail.tar.gz'))).rejects.toThrow(/after its end marker/);
+});

@@ -29,6 +29,14 @@ function headerSize(f: Buffer): number {
   return n;
 }
 
+/** The header's own checksum: the sum of its bytes with the checksum field read as spaces. A mismatch means this is not a
+ *  header (tar itself would refuse it), so the walk must not guess at a size from it. */
+function checksumOk(h: Buffer): boolean {
+  let sum = 0;
+  for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 0x20 : h[i]!;
+  return parseInt(cstr(h.subarray(148, 156)).trim() || 'x', 8) === sum;
+}
+
 /** pax extended header records `<len> <key>=<value>\n`: the path and size they override. */
 function paxFields(data: Buffer): { path?: string; size?: number } {
   const out: { path?: string; size?: number } = {};
@@ -40,6 +48,7 @@ function paxFields(data: Buffer): { path?: string; size?: number } {
     const rec = data.subarray(sp + 1, i + len - 1).toString('utf8');
     const eq = rec.indexOf('=');
     const key = rec.slice(0, eq), val = rec.slice(eq + 1);
+    if (key.startsWith('GNU.sparse.') || key === 'realsize' || key === 'linkpath') throw new Error(`archive uses a pax key (${key}) this check cannot size`);
     if (key === 'path') out.path = val;
     if (key === 'size') { const n = Number(val); if (!Number.isSafeInteger(n) || n < 0) throw new Error('archive member size is not a safe integer'); out.size = n; }
     i += len;
@@ -49,7 +58,7 @@ function paxFields(data: Buffer): { path?: string; size?: number } {
 
 export async function listArchiveMembers(archivePath: string): Promise<ArchiveMember[]> {
   const members: ArchiveMember[] = [];
-  let buf = Buffer.alloc(0);
+  let buf: Buffer = Buffer.alloc(0);
   let skip = 0;                                   // data bytes of a member still to drop
   let want: { kind: 'L' | 'x' | 'K'; left: number; chunks: Buffer[]; pad: number } | null = null;   // a header whose data is read
   let longName: string | null = null;
@@ -58,6 +67,7 @@ export async function listArchiveMembers(archivePath: string): Promise<ArchiveMe
   const gz = createReadStream(archivePath).pipe(createGunzip());
   try {
     for await (const chunk of gz as AsyncIterable<Buffer>) {
+      if (ended) { if (chunk.some((b) => b !== 0)) throw new Error('archive has data after its end marker'); continue; }
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
       for (;;) {
         if (skip > 0) { const d = Math.min(skip, buf.length); buf = buf.subarray(d); skip -= d; if (skip > 0) break; }
@@ -73,11 +83,12 @@ export async function listArchiveMembers(archivePath: string): Promise<ArchiveMe
         if (buf.length < BLOCK) break;
         const h = buf.subarray(0, BLOCK); buf = buf.subarray(BLOCK);
         if (h.every((b) => b === 0)) { ended = true; break; }
+        if (!checksumOk(h)) throw new Error('archive has a corrupt tar header');
         const flag = String.fromCharCode(h[156]!);
         const size = headerSize(h.subarray(124, 136));
         const pad = (BLOCK - (size % BLOCK)) % BLOCK;
         if (flag === 'L' || flag === 'K' || flag === 'x') { want = { kind: flag, left: size, chunks: [], pad }; continue; }
-        if (flag === 'g') { skip = size + pad; continue; }   // a global pax header names no member
+        if (flag === 'g') { members.push({ path: '(global pax header)', size: 0, kind: 'other' }); skip = size + pad; continue; }   // not made by this tool: the restore refuses it
         let name = cstr(h.subarray(0, 100));
         if (cstr(h.subarray(257, 262)) === 'ustar') { const prefix = cstr(h.subarray(345, 500)); if (prefix) name = prefix + '/' + name; }
         name = pax.path ?? longName ?? name;
@@ -87,7 +98,7 @@ export async function listArchiveMembers(archivePath: string): Promise<ArchiveMe
         longName = null; pax = {};
         skip = (flag === '1' || flag === '2' || flag === '5') ? 0 : real + (BLOCK - (real % BLOCK)) % BLOCK;   // links and directories carry no data
       }
-      if (ended) break;
+      if (ended) { if (buf.some((b) => b !== 0)) throw new Error('archive has data after its end marker'); }
     }
   } finally { gz.destroy(); }
   return members;
