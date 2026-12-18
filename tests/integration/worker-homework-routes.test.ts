@@ -46,8 +46,9 @@ test('file, list, claim, done — and the open list follows', async () => {
 }, 20_000);
 
 test('#129: /whats-new reads this checkout\'s CHANGELOG, bounded; no range, no items', async () => {
-  const r = await (await fetch(base + '/whats-new?from=0.0.0&to=999.0.0')).json() as { items: Array<{ version: string; text: string }> };
+  const r = await (await fetch(base + '/whats-new?from=0.0.0&to=999.0.0')).json() as { items: Array<{ version: string; text: string }>; total: number };
   expect(r.items).toHaveLength(20);
+  expect(r.total).toBeGreaterThan(20);   // the uncapped count, so the banner's "and N more" is true
   expect(typeof r.items[0]!.text).toBe('string');
   expect(((await (await fetch(base + '/whats-new')).json()) as { items: unknown[] }).items).toEqual([]);
 });

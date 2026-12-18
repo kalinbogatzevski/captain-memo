@@ -545,8 +545,8 @@ async function fetchNews(from: string, to: string): Promise<string[]> {
 
 async function fetchHeadlines(from: string, to: string): Promise<string[]> {
   try {
-    const r = await workerFetch<{ items: NewsItem[] }>(`/whats-new?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { method: 'GET', timeoutMs: 1_000 });
-    return r.ok && r.body ? newsLines(r.body.items) : [];
+    const r = await workerFetch<{ items: NewsItem[]; total?: number }>(`/whats-new?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { method: 'GET', timeoutMs: 1_000 });
+    return r.ok && r.body ? newsLines(r.body.items, undefined, r.body.total) : [];
   } catch {
     return [];
   }

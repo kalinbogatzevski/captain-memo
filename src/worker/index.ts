@@ -2813,7 +2813,8 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
         const from = url.searchParams.get('from') ?? '', to = url.searchParams.get('to') ?? '';
         let log = '';
         try { log = readFileSync(join(import.meta.dir, '..', '..', 'CHANGELOG.md'), 'utf8'); } catch { /* no CHANGELOG: no news */ }
-        return Response.json({ items: from && to ? whatsNew(log, from, to).slice(0, 20) : [] });
+        const all = from && to ? whatsNew(log, from, to) : [];
+        return Response.json({ items: all.slice(0, 20), total: all.length });
       }
       // ── Homework: ideas and todos parked for later (open → claimed → done), per captain ──────
       if (req.method === 'POST' && url.pathname === '/homework/add') {

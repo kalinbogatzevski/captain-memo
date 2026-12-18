@@ -30,6 +30,8 @@ test('newsLines — capped, with how many more; the version shows only when seve
   expect(lines[1]).toBe('  • t0 (1.1.0)');
   expect(lines).toHaveLength(1 + NEWS_MAX + 1);
   expect(lines.at(-1)).toBe('  … and 3 more in CHANGELOG.md');
+  // the list the route sends is itself capped: `total` is the uncapped count, so "more" counts what is really hidden
+  expect(newsLines(many, NEWS_MAX, 26).at(-1)).toBe(`  … and ${26 - NEWS_MAX} more in CHANGELOG.md`);
 });
 
 test('both upgrade banners carry the lines, and read as before without them', () => {

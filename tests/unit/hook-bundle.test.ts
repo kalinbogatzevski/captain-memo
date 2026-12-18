@@ -202,3 +202,32 @@ for (const [alias, event] of [
     } finally { server.stop(true); }
   }, 15_000);
 }
+
+// The 1.0 milestone line is built from the two versions alone, so the upgrade banner shows it first, right under the
+// header, even when the worker cannot answer /whats-new. Run against the source entry AND the committed bundle: plugin
+// installs run only the bundle, and a stale one (not rebuilt after a src change) silently drops the line.
+for (const [label, entry] of [['source', join(ROOT, 'bin/captain-memo-hook.ts')], ['committed bundle', BUNDLE]] as const) {
+  test(`SessionStart upgrade banner leads with the 1.0 milestone with the worker down (${label})`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'cm-hook-milestone-'));
+    try {
+      writeFileSync(join(dataDir, '.install-version'), '0.66.5\n');
+      writeFileSync(join(dataDir, 'worker.env'), '');                     // an install, so not the "not installed" banner
+      const proc = Bun.spawn(['bun', entry, 'SessionStart'], {
+        stdin: new TextEncoder().encode(JSON.stringify({ source: 'startup' })),
+        env: {
+          ...process.env,
+          CAPTAIN_MEMO_DATA_DIR: dataDir,
+          CAPTAIN_MEMO_WORKER_PORT: '1',
+          CAPTAIN_MEMO_SESSION_START_TIMEOUT_MS: '300',
+          CAPTAIN_MEMO_DISABLE_SELF_HEAL: '1',
+        },
+        stdout: 'pipe', stderr: 'ignore',
+      });
+      const out = await new Response(proc.stdout).text();
+      await proc.exited;
+      const lines = (JSON.parse(out).systemMessage as string).split('\n');
+      expect(lines[0]).toStartWith('⚓ Captain Memo self-upgraded: v0.66.5 → v');
+      expect(lines[1]).toBe('  ⚓ Captain Memo 1.0: the first stable release');
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
+}

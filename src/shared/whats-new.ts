@@ -27,12 +27,13 @@ export function whatsNew(changelog: string, from: string, to: string): NewsItem[
 
 export const NEWS_MAX = 5;
 
-/** The banner lines: up to NEWS_MAX headlines, then how many more there are. Empty when there is no news. */
-export function newsLines(items: NewsItem[], max: number = NEWS_MAX): string[] {
+/** The banner lines: up to NEWS_MAX headlines, then how many more there are (`total`: the uncapped count, when `items`
+ *  is itself a capped list). Empty when there is no news. */
+export function newsLines(items: NewsItem[], max: number = NEWS_MAX, total: number = items.length): string[] {
   if (items.length === 0) return [];
   const multi = new Set(items.map((i) => i.version)).size > 1;
   const lines = ['  What changed:', ...items.slice(0, max).map((i) => `  • ${i.text}${multi ? ` (${i.version})` : ''}`)];
-  if (items.length > max) lines.push(`  … and ${items.length - max} more in CHANGELOG.md`);
+  if (total > max) lines.push(`  … and ${total - max} more in CHANGELOG.md`);
   return lines;
 }
 
