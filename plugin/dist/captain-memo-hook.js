@@ -877,22 +877,34 @@ async function probeHealthOnce(port, timeoutMs = 3000) {
     clearTimeout(t);
   }
 }
-async function probeWorkerAlive(port, timeoutMs = 3000, wedgedAfterMs = WORKER_WEDGED_AFTER_MS) {
+async function probeWorkerState(port, timeoutMs = 3000, wedgedAfterMs = WORKER_WEDGED_AFTER_MS) {
   const ctl = new AbortController;
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: ctl.signal });
     const body = await r.json().catch(() => null);
     if (r.ok)
-      return body?.healthy === true;
+      return body?.healthy === true ? "alive" : "down";
     if (typeof body?.instance !== "number")
-      return false;
+      return "down";
     const stalledMs = Number(/unresponsive (\d+)ms/.exec(body.degraded ?? "")?.[1]);
-    return !(Number.isFinite(stalledMs) && stalledMs >= wedgedAfterMs);
+    return Number.isFinite(stalledMs) && stalledMs >= wedgedAfterMs ? "down" : "alive";
   } catch {
-    return false;
+    return ctl.signal.aborted ? "silent" : "down";
   } finally {
     clearTimeout(t);
+  }
+}
+async function confirmWorkerAlive(probe, budgetMs = SILENT_WORKER_CONFIRM_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now) {
+  const deadline = now() + budgetMs;
+  for (let refused = 0;; ) {
+    const state = await probe();
+    if (state === "alive")
+      return true;
+    refused = state === "down" ? refused + 1 : 0;
+    if (refused >= 2 || now() >= deadline)
+      return false;
+    await sleep(state === "down" ? 1000 : 250);
   }
 }
 async function readWorkerInstance(port, timeoutMs = 3000) {
@@ -917,16 +929,7 @@ async function readJson(port, path, timeoutMs, okOnly) {
     clearTimeout(t);
   }
 }
-async function probeHealthyWithRetries(probeOnce, attempts = 3, gapMs = 2000, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
-  for (let i = 0;i < attempts; i++) {
-    if (await probeOnce())
-      return true;
-    if (i < attempts - 1)
-      await sleep(gapMs);
-  }
-  return false;
-}
-var WORKER_WEDGED_AFTER_MS = 120000;
+var WORKER_WEDGED_AFTER_MS = 120000, SILENT_WORKER_CONFIRM_MS = 1e4;
 var init_worker_health_probe = __esm(() => {
   init_worker_auth();
 });
@@ -1469,7 +1472,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "1.0.0",
+    version: "1.0.1",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder.",
     type: "module",
     private: true,
@@ -1529,7 +1532,7 @@ var init_package = __esm(() => {
     overrides: {
       qs: "^6.16.1",
       "cross-spawn": "^7.1.1",
-      hono: "^4.13.16",
+      hono: "^4.13.26",
       "body-parser": "^2.4.0",
       "@hono/node-server": "^2.1.6",
       "fast-uri": "^3.1.9",
@@ -2450,7 +2453,10 @@ async function main(options = {}) {
         try {
           await Promise.resolve().then(() => init_worker_health_probe());
           const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
-          const reachable = await probeHealthyWithRetries(() => probeWorkerAlive(port, 1500), 2, 1000);
+          const reachable = options.hostTimeoutMs === undefined ? await confirmWorkerAlive(() => probeWorkerState(port)) : await confirmWorkerAlive(async () => {
+            const s = await probeWorkerState(port, 2500);
+            return s === "silent" ? "alive" : s;
+          });
           if (!reachable) {
             await Promise.resolve().then(() => init_service_manager());
             await Promise.resolve().then(() => init_worker_control());
@@ -2932,7 +2938,8 @@ async function main2() {
   let running = stats.ok && !!stats.body;
   let aliveViaHealth = false;
   if (!running) {
-    if (await probeWorkerAlive(Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT), 2000)) {
+    const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
+    if (await confirmWorkerAlive(() => probeWorkerState(port))) {
       running = true;
       aliveViaHealth = true;
     }

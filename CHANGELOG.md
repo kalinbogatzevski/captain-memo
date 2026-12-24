@@ -8,7 +8,19 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-24
+
+Fixes for two problems reported by srvsrv on GitHub, who also wrote two of the fixes.
+
+### Highlights
+- **A busy worker is no longer restarted.** The hooks now tell a blocked worker from a dead one.
+- **An expired `claude` login no longer loops**, and summaries leave no transcripts behind.
+
 ### Fixed
+- The prompt and session-start hooks no longer restart a worker that is only busy: one that takes the connection but
+  does not answer gets up to 10 s, a refused connection is still confirmed in about a second (#14).
+- `vacuum` and `backup restore` no longer suggest `captain-memo stop` and `start`, which do not exist (#14).
+- A malformed summary that mentions a login error or a timeout no longer counts as a broken provider.
 - Work-board overrides omit holders whose processes have exited once the grace period has passed.
 - `claude-code` summarizer: an expired `claude` login ("Failed to authenticate: …") is now recognised as a dead
   provider, so the worker fails over or stops instead of retrying it on every tick (#13).
@@ -21,7 +33,10 @@ All notable changes to captain-memo are documented here. The format follows
 - `claude-code` summarizer: each call runs without settings files, hooks, plugins, MCP servers, skills or tools
   (measured for a one-line prompt: 54,922 → 4,743 input tokens, 6.7 → 1.8 s). Set
   `CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION=1` if your `claude` only works through its settings file (an
-  `apiKeyHelper`, a proxy or gateway under `env`).
+  `apiKeyHelper`, a proxy or gateway under `env`); a login that fails this way is also retried
+  with the settings files, still without tools. An older `claude` is called without the flags it does not know, except
+  `--tools`: without that one it is not used, and the error says so.
+- `hono` is at least 4.13.26 (GHSA-fchq-xxfc-3c5m, low; Captain Memo does not use the affected AWS adapter).
 
 ## [1.0.0] — 2026-12-18
 

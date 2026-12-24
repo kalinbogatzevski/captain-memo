@@ -1,6 +1,6 @@
 {
   "name": "captain-memo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder.",
   "type": "module",
   "private": true,
@@ -60,7 +60,7 @@
   "overrides": {
     "qs": "^6.16.1",
     "cross-spawn": "^7.1.1",
-    "hono": "^4.13.16",
+    "hono": "^4.13.26",
     "body-parser": "^2.4.0",
     "@hono/node-server": "^2.1.6",
     "fast-uri": "^3.1.9",
