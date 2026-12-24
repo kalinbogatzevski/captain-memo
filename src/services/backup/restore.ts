@@ -63,7 +63,7 @@ export async function stopWorkerForSwap(stop: () => Promise<void>, answers: () =
   for (let i = 0; await answers(); i++) {
     if (i >= 6) {
       throw new RestoreError(`could not stop the worker (${failed ? (failed as Error).message : 'it was asked to stop'}) and :${port} still answers; refusing to replace its databases under it. `
-        + 'Stop it (captain-memo stop, or systemctl --user stop captain-memo-worker), then re-run the restore.');
+        + 'Stop it (systemctl --user stop captain-memo-worker; on Windows end the captain-memo-worker Scheduled Task), then re-run the restore.');
     }
     await new Promise((r) => setTimeout(r, settleMs));
   }

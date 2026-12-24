@@ -71,13 +71,15 @@ export type SpawnFn = (args: {
  *
  * Opt out with CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION=1 on a machine whose `claude` only works through
  * its settings file (an `apiKeyHelper`, a proxy or a gateway under `env`), which `--setting-sources ''`
- * stops it reading.
+ * stops it reading. A lean call that fails on the login is also retried without that one flag, and a flag an older
+ * `claude` does not know is left out; what worked is kept until the worker restarts. `--tools ''` is never dropped by
+ * a retry: the batch is untrusted text, and the session that reads it gets no tools unless the owner opts out above.
  */
-export const LEAN_SESSION_ARGS: readonly string[] = [
-  '--setting-sources', '',
-  '--strict-mcp-config',
-  '--disable-slash-commands',
-  '--tools', '',
+export const LEAN_SESSION_FLAGS: readonly (readonly string[])[] = [
+  ['--setting-sources', ''],
+  ['--strict-mcp-config'],
+  ['--disable-slash-commands'],
+  ['--tools', ''],
 ];
 
 export interface ClaudeCodeTransportOptions {
@@ -98,17 +100,18 @@ export function createClaudeCodeTransport(opts: ClaudeCodeTransportOptions = {})
   const spawnFn: SpawnFn = opts.spawn ?? (Bun.spawn as unknown as SpawnFn);
   const bin = opts.bin ?? 'claude';
   const extraArgs = opts.extraArgs ?? [];
+  // A summarize call is never resumed, so its transcript is pure waste: each one is ~160 KB under
+  // ~/.claude/projects/<worker cwd>/, and a busy day writes thousands of them.
+  const NO_TRANSCRIPT = ['--no-session-persistence'];
+  let learned: readonly (readonly string[])[] | null = null;   // the session flags this machine's `claude` turned out to accept
 
-  return async (args: SummarizerTransportArgs): Promise<SummarizerTransportResult> => {
+  const call = async (args: SummarizerTransportArgs, sessionArgs: readonly string[]): Promise<SummarizerTransportResult> => {
     const cmd = [
       bin, '-p',
       ...(args.model && args.model !== CLAUDE_CODE_ACCOUNT_DEFAULT ? ['--model', args.model] : []),
       '--append-system-prompt', promptForSubprocess(args.system),
       '--output-format', 'json',
-      // A summarize call is never resumed, so its transcript is pure waste: each one is ~160 KB under
-      // ~/.claude/projects/<worker cwd>/, and a busy day writes thousands of them.
-      '--no-session-persistence',
-      ...(process.env.CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION === '1' ? [] : LEAN_SESSION_ARGS),
+      ...sessionArgs,
       ...extraArgs,
     ];
     // The user prompt (the event batch) goes over STDIN — `claude -p` reads it there when no positional is
@@ -129,6 +132,7 @@ export function createClaudeCodeTransport(opts: ClaudeCodeTransportOptions = {})
       // the pipes open, so the awaited stdout read below would never resolve and the queue would wedge.
       if (!killTree(proc as { pid?: number })) { try { proc.kill?.(); } catch { /* already exited */ } }
     }, timeoutMs);
+    const stderrRead = new Response(proc.stderr).text().catch(() => '');   // drained from the start, awaited only below, and briefly
     const stdoutText = await new Response(proc.stdout).text();
     const exitCode = await proc.exited;
     clearTimeout(timer);
@@ -137,7 +141,9 @@ export function createClaudeCodeTransport(opts: ClaudeCodeTransportOptions = {})
     }
 
     if (!stdoutText.trim()) {
-      throw new Error(`claude-code transport: empty stdout (exit ${exitCode})`);
+      // Bounded: a grandchild that inherited stderr can hold it open long after `claude` exited.
+      const why = (await Promise.race([stderrRead, Bun.sleep(500).then(() => '')])).trim().slice(0, 300);
+      throw new Error(`claude-code transport: empty stdout (exit ${exitCode})${why ? `: ${why}` : ''}`);
     }
 
     let envelope: ClaudeCodeEnvelope;
@@ -173,5 +179,27 @@ export function createClaudeCodeTransport(opts: ClaudeCodeTransportOptions = {})
       content: [{ type: 'text', text: envelope.result }],
       model: args.model,
     };
+  };
+
+  return async (args) => {
+    let flags = learned
+      ?? (process.env.CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION === '1' ? [NO_TRANSCRIPT] : [NO_TRANSCRIPT, ...LEAN_SESSION_FLAGS]);
+    for (;;) {
+      try {
+        const out = await call(args, flags.flat());
+        learned = flags;
+        return out;
+      } catch (err) {
+        const message = (err as Error).message;
+        const refused = /unknown option '?(--[a-z-]+)/i.exec(message)?.[1];
+        // The CLI's own answer about its login, not text off stderr (those messages start with our prefix).
+        const login = !message.startsWith('claude-code transport:') && /not logged in|authenticat|invalid api key/i.test(message);
+        const drop = refused ?? (login ? '--setting-sources' : null);
+        const next = drop === '--tools' ? flags : flags.filter(([name]) => name !== drop);
+        if (next.length === flags.length) throw err;
+        console.error(`[summarizer] claude-code: retrying without ${drop} (${refused ? 'this `claude` does not know it' : 'the login may live in the settings file'})`);
+        flags = next;
+      }
+    }
   };
 }

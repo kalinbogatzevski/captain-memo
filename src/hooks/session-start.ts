@@ -13,7 +13,7 @@ import { runAutoUpdatePass, startPromptUpdate, takeUnshownOutcome, type AutoUpda
 import { ensureWorkerHealthy } from '../shared/worker-health.ts';
 import { readTransition, markSessionDegraded, type WorkerTransition } from '../shared/worker-transition.ts';
 import { restartWorker } from '../shared/worker-control.ts';
-import { probeWorkerAlive } from '../shared/worker-health-probe.ts';
+import { confirmWorkerAlive, probeWorkerState } from '../shared/worker-health-probe.ts';
 import { acquireHealLock, releaseHealLock } from '../shared/worker-heal-lock.ts';
 import { readVacuumLock, VACUUM_PAUSED_LINE } from '../shared/vacuum-lock.ts';
 import { workerInstalled, SETUP_HINT } from '../shared/install-state.ts';
@@ -309,13 +309,14 @@ export async function main(): Promise<void> {
   // A slow /stats is NOT a dead worker. /stats is heavy diagnostics (SQL aggregation + audit-log digest over a large
   // corpus) and can take ~1s; the liveness signal is the instant main-thread /health. Before self-healing on a
   // failed/slow /stats, ask whether the worker is alive: if it is, its engine is merely busy and it must NEVER be
-  // restarted, which surfaced to the user as "unreachable" flapping. probeWorkerAlive, not a strict healthy:true
+  // restarted, which surfaced to the user as "unreachable" flapping. probeWorkerState, not a strict healthy:true
   // read: /health answers 503 while the writer thread is stalled (heartbeat older than 5 s) and a busy worker is
   // alive; a strict read judged it down and restarted it, whose cold start stalls the writer again (field
   // 2026-10-13: restarts at 10:45:03 and 10:53:29).
   let aliveViaHealth = false;
   if (!running) {
-    if (await probeWorkerAlive(Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT), 2000)) { running = true; aliveViaHealth = true; }
+    const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
+    if (await confirmWorkerAlive(() => probeWorkerState(port))) { running = true; aliveViaHealth = true; }
   }
   // A worker that is BOOTING, or deliberately restarting onto a new version, is NOT a dead worker —
   // it left a breadcrumb before going quiet. Reclaiming on top of that hard-kills a worker seconds

@@ -131,17 +131,14 @@ async function vacuumLocked(args: string[]): Promise<number> {
   if (await workerIsRunning()) {
     if (!force) {
       const stopHint = isWindows
-        ? 'Stop the worker first so VACUUM can take an exclusive lock:\n' +
-          '  captain-memo stop          (or disable the captain-memo-worker Scheduled Task)\n' +
-          '  captain-memo vacuum\n' +
-          '  captain-memo start'
+        ? 'VACUUM needs an exclusive lock.'
         : 'Stop the worker first so VACUUM can take an exclusive lock:\n' +
           '  systemctl --user stop captain-memo-worker\n' +
           '  captain-memo vacuum\n' +
           '  systemctl --user start captain-memo-worker';
       console.error(
         'Worker is running. ' + stopHint +
-        '\n\nOr re-run with --force to stop it automatically, VACUUM, then restart.',
+        (isWindows ? ' Re-run with --force' : '\n\nOr re-run with --force') + ' to stop it automatically, VACUUM, then restart.',
       );
       return 1;
     }

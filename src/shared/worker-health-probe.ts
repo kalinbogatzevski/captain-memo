@@ -46,19 +46,56 @@ export async function probeWorkerAlive(
   timeoutMs = 3000,
   wedgedAfterMs = WORKER_WEDGED_AFTER_MS,
 ): Promise<boolean> {
+  return (await probeWorkerState(port, timeoutMs, wedgedAfterMs)) === 'alive';
+}
+
+/** 'silent': the port took the connection and nothing answered within `timeoutMs` — a blocked event loop (the
+ *  single-threaded worker reading a large vector store) or a zombie; one probe cannot tell which. 'down': the
+ *  connection was refused, or what answered is not a live worker. */
+export type WorkerState = 'alive' | 'silent' | 'down';
+
+export async function probeWorkerState(
+  port: number,
+  timeoutMs = 3000,
+  wedgedAfterMs = WORKER_WEDGED_AFTER_MS,
+): Promise<WorkerState> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: ctl.signal });
     const body = (await r.json().catch(() => null)) as { healthy?: boolean; degraded?: string; instance?: unknown } | null;
-    if (r.ok) return body?.healthy === true;
-    if (typeof body?.instance !== 'number') return false;   // an older worker, or not ours: cannot call it alive
+    if (r.ok) return body?.healthy === true ? 'alive' : 'down';
+    if (typeof body?.instance !== 'number') return 'down';   // an older worker, or not ours: cannot call it alive
     const stalledMs = Number(/unresponsive (\d+)ms/.exec(body.degraded ?? '')?.[1]);
-    return !(Number.isFinite(stalledMs) && stalledMs >= wedgedAfterMs);
+    return Number.isFinite(stalledMs) && stalledMs >= wedgedAfterMs ? 'down' : 'alive';
   } catch {
-    return false;
+    return ctl.signal.aborted ? 'silent' : 'down';
   } finally {
     clearTimeout(t);
+  }
+}
+
+/** How long a worker that takes connections but does not answer gets before a hook may restart it (ms). A first lookup
+ *  on a cold store blocked the loop for 6.1 s and was estimated at up to 11 s (#14); the hook has already waited 1.5 s
+ *  on /inject/context when this starts. Must stay under HEAL_LOCK_TTL_MS (20 s) with room for the restart itself. */
+export const SILENT_WORKER_CONFIRM_MS = 10_000;
+
+/** The check before a hook's destructive restart. An answer at any point means alive, so a busy worker costs only the
+ *  time it was really blocked; two refusals in a row mean down, decided in about a second. Probes last 3 s because
+ *  Windows takes ~2 s to report a refused loopback connection, which a shorter probe would read as 'silent'. */
+export async function confirmWorkerAlive(
+  probe: () => Promise<WorkerState>,
+  budgetMs = SILENT_WORKER_CONFIRM_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now: () => number = Date.now,
+): Promise<boolean> {
+  const deadline = now() + budgetMs;
+  for (let refused = 0; ;) {
+    const state = await probe();
+    if (state === 'alive') return true;
+    refused = state === 'down' ? refused + 1 : 0;
+    if (refused >= 2 || now() >= deadline) return false;
+    await sleep(state === 'down' ? 1000 : 250);
   }
 }
 

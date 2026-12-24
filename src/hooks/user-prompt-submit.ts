@@ -137,9 +137,9 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
   // reclaim again → thrash (field 2026-06-02: this cascade caused dozens of
   // restarts off one Voyage blip). So re-probe /health a couple of times first and
   // only reclaim if it stays unreachable — the same confirm-then-reclaim discipline
-  // the watchdog uses. Quick probes (1.5s, 2 attempts): a live worker answers the
-  // first one in ms, so the common case adds ~nothing; only a genuinely-down worker
-  // pays the full confirm. On Windows restartWorker force-kills the port owner first
+  // the watchdog uses. A live worker answers the first probe in ms, so the common case
+  // adds ~nothing; a refused connection is confirmed in about a second; one that takes the
+  // connection but stays silent gets up to 10 s, since a blocked event loop looks the same (#14). On Windows restartWorker force-kills the port owner first
   // (IgnoreNew makes a bare start a no-op against a zombie). The heal lock keeps
   // concurrent prompts from stampeding. Opt out with CAPTAIN_MEMO_DISABLE_SELF_HEAL=1.
   // …and never against a worker that is BOOTING or restarting onto a new version: it left a breadcrumb
@@ -164,11 +164,15 @@ export async function main(options: UserPromptSubmitOptions = {}): Promise<void>
       const { acquireHealLock, releaseHealLock } = await import('../shared/worker-heal-lock.ts');
       if (acquireHealLock()) {
         try {
-          const { probeWorkerAlive, probeHealthyWithRetries } = await import('../shared/worker-health-probe.ts');
+          const { probeWorkerState, confirmWorkerAlive } = await import('../shared/worker-health-probe.ts');
           const port = Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT);
-          // probeWorkerAlive, not probeHealthOnce: /health now answers 503 while the writer thread is stalled (>5 s
+          // probeWorkerState, not probeHealthOnce: /health now answers 503 while the writer thread is stalled (>5 s
           // heartbeat), which is a busy worker, not a dead one (see its doc comment).
-          const reachable = await probeHealthyWithRetries(() => probeWorkerAlive(port, 1500), 2, 1000);
+          // A native CLI kills this hook at 5 s, before a silent worker could be told from a zombie: there only a
+          // refused connection is acted on, and a zombie is left to the next Claude Code prompt or session start.
+          const reachable = options.hostTimeoutMs === undefined
+            ? await confirmWorkerAlive(() => probeWorkerState(port))
+            : await confirmWorkerAlive(async () => { const s = await probeWorkerState(port, 2500); return s === 'silent' ? 'alive' : s; });
           if (!reachable) {
             const { getServiceManager } = await import('../services/service-manager/index.ts');
             const { restartWorker } = await import('../shared/worker-control.ts');

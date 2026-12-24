@@ -23,7 +23,7 @@ export type SummarizeFailureKind = 'permanent' | 'overloaded' | 'retryable';
 // read as 'retryable', so a lapsed login was retried every tick with no backoff and no failover:
 // 73,000 failed `claude -p` runs in 24 days on one workstation (2026-12-01 to 2026-12-24).
 const AUTH_SHAPED_RE =
-  /no oauth token|invalid api key|invalid x-api-key|authenticat|unauthorized|executable not found|enoent|command not found/;
+  /no oauth token|not logged in|invalid api key|invalid x-api-key|authenticat|unauthorized|executable not found|enoent|command not found/;
 
 /**
  * Classify a summarize() failure. `status` (the HTTP status the transport attached
@@ -37,6 +37,9 @@ export function classifySummarizeFailure(message: string, status?: number): Summ
     return 'retryable';
   }
   const m = message.toLowerCase();
+  // The Summarizer's own complaints about a reply it did get (bad JSON, wrong shape) quote that reply, and a summary ABOUT
+  // a login error or a timeout must not retire a working provider.
+  if (m.startsWith('summarizer: ')) return 'retryable';
   // Statusless API-health failures: the request never reached a server cleanly.
   if (/timed out|timeout|unable to connect|econnrefused|etimedout|enotfound|econnreset|fetch failed|socket hang|network|aborted/.test(m)) {
     return 'overloaded';

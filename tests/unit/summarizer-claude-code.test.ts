@@ -109,3 +109,55 @@ test('claude-code transport — invalid JSON throws cleanly', async () => {
     model: 'claude-haiku-4-6', system: '', user: '', max_tokens: 200,
   })).rejects.toThrow(/parse JSON/);
 });
+
+/** A `claude` that answers per call from `reply(cmd)`; records every command line. */
+function scriptedSpawn(reply: (cmd: string[]) => { out?: string; err?: string; exit?: number }) {
+  const cmds: string[][] = [];
+  const spawn: SpawnFn = ({ cmd }) => {
+    cmds.push(cmd);
+    const r = reply(cmd);
+    return { stdout: new Response(r.out ?? '').body!, stderr: new Response(r.err ?? '').body!, exited: Promise.resolve(r.exit ?? 0) };
+  };
+  return { spawn, cmds };
+}
+const CALL = { model: 'haiku', system: 's', user: 'u', max_tokens: 10 };
+const OK = { out: JSON.stringify({ is_error: false, result: 'ok' }) };
+
+test('an older `claude` that refuses a flag is called without that flag only, and that is remembered', async () => {
+  const s = scriptedSpawn((cmd) => (cmd.includes('--no-session-persistence') ? { err: "error: unknown option '--no-session-persistence'", exit: 1 } : OK));
+  const t = createClaudeCodeTransport({ spawn: s.spawn });
+  await t(CALL); await t(CALL);
+  expect(s.cmds.map((c) => c.includes('--no-session-persistence'))).toEqual([true, false, false]);
+  expect(s.cmds.every((c) => c.includes('--tools') && c.includes('--setting-sources'))).toBe(true);
+});
+
+test('a `claude` too old to run without tools is not given them: the call fails', async () => {
+  const s = scriptedSpawn((cmd) => (cmd.includes('--tools') ? { err: "error: unknown option '--tools'", exit: 1 } : OK));
+  await expect(createClaudeCodeTransport({ spawn: s.spawn })(CALL)).rejects.toThrow("unknown option '--tools'");
+  expect(s.cmds.length).toBe(1);
+});
+
+test('a login that lives in the settings file still works: one retry that reads settings, still without tools', async () => {
+  const s = scriptedSpawn((cmd) => (cmd.includes('--setting-sources') ? { out: JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }), exit: 1 } : OK));
+  const t = createClaudeCodeTransport({ spawn: s.spawn });
+  await t(CALL); await t(CALL);
+  expect(s.cmds.map((c) => c.includes('--setting-sources'))).toEqual([true, false, false]);
+  expect(s.cmds.every((c) => c[c.indexOf('--tools') + 1] === '' && c.includes('--strict-mcp-config'))).toBe(true);
+});
+
+test('a child that keeps stderr open does not hold up the error', async () => {
+  const spawn: SpawnFn = () => ({ stdout: new Response('').body!, stderr: new ReadableStream({ start() {} }), exited: Promise.resolve(1) });
+  await expect(createClaudeCodeTransport({ spawn })(CALL)).rejects.toThrow('empty stdout (exit 1)');
+});
+
+test('a login that is really gone fails after the one retry, with its own message', async () => {
+  const s = scriptedSpawn(() => ({ out: JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }), exit: 1 }));
+  await expect(createClaudeCodeTransport({ spawn: s.spawn })(CALL)).rejects.toThrow('Not logged in');
+  expect(s.cmds.length).toBe(2);
+});
+
+test('any other failure is not retried here', async () => {
+  const s = scriptedSpawn(() => ({ err: 'segfault', exit: 139 }));
+  await expect(createClaudeCodeTransport({ spawn: s.spawn })(CALL)).rejects.toThrow('empty stdout (exit 139): segfault');
+  expect(s.cmds.length).toBe(1);
+});

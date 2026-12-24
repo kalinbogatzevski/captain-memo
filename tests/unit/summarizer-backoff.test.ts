@@ -52,6 +52,7 @@ test('statusless network/timeout errors → overloaded', () => {
 
 test('statusless auth/token errors → permanent', () => {
   expect(classifySummarizeFailure('claude-oauth: no OAuth token found ...')).toBe('permanent');
+  expect(classifySummarizeFailure('Not logged in · Please run /login')).toBe('permanent');
 });
 
 // The `claude` CLI's wording for a lapsed login, verbatim from the field (2026-12-24). It says
@@ -63,6 +64,11 @@ const EXPIRED_CLI_LOGIN =
 test('an expired `claude` CLI login → permanent AND auth-shaped (demote, never a retry storm)', () => {
   expect(classifySummarizeFailure(EXPIRED_CLI_LOGIN)).toBe('permanent');
   expect(isAuthShapedFailure(EXPIRED_CLI_LOGIN)).toBe(true);
+});
+
+test('a malformed summary that talks about a login error or a timeout is retryable, not a dead provider', () => {
+  expect(classifySummarizeFailure('Summarizer: failed to parse JSON: bad — raw: {"title":"Not logged in: failed to authenticate"')).toBe('retryable');
+  expect(classifySummarizeFailure('Summarizer: failed to parse JSON: bad — raw: {"title":"request timed out"')).toBe('retryable');
 });
 
 test('schema/JSON parse failures (no status) → retryable (per-item, bounded retries)', () => {

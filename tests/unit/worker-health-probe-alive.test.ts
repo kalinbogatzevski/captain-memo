@@ -3,7 +3,7 @@
 // longest 16 s); the old probe read that 503 as "down", restarted a live worker, and the restart re-opened the
 // startup indexing burst that stalls it again.
 import { test, expect } from 'bun:test';
-import { probeWorkerAlive, WORKER_WEDGED_AFTER_MS } from '../../src/shared/worker-health-probe.ts';
+import { probeWorkerAlive, probeWorkerState, confirmWorkerAlive, SILENT_WORKER_CONFIRM_MS, WORKER_WEDGED_AFTER_MS, type WorkerState } from '../../src/shared/worker-health-probe.ts';
 import { healthFromHeartbeat } from '../../src/worker/health-heartbeat.ts';
 
 function fakeHealth(res: () => Response) {
@@ -43,4 +43,35 @@ test('a 503 with no `instance` (older worker, or not ours) is not called alive',
 test('nothing listening is not alive', async () => {
   const srv = Bun.serve({ port: 0, fetch: () => new Response('') }); const port = srv.port!; srv.stop(true);
   expect(await probeWorkerAlive(port, 500)).toBe(false);
+});
+
+// #14: the single-threaded worker blocked for 6.1 s on its first lookup and the hook force-killed it.
+test('a worker that takes the connection but does not answer is silent, not down', async () => {
+  const srv = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) });
+  try { expect(await probeWorkerState(srv.port!, 200)).toBe('silent'); } finally { srv.stop(true); }
+});
+
+/** Runs confirmWorkerAlive on a fake clock; each probe takes `cost` ms. Returns the verdict and the time it took. */
+async function confirm(stateAt: (ms: number) => WorkerState, cost: (s: WorkerState) => number) {
+  let clock = 0;
+  const alive = await confirmWorkerAlive(async () => { const s = stateAt(clock); clock += cost(s); return s; }, SILENT_WORKER_CONFIRM_MS, async (ms) => { clock += ms; }, () => clock);
+  return { alive, ms: clock };
+}
+const COST = (s: WorkerState) => (s === 'silent' ? 3000 : 5);
+
+test('a worker blocked for 6 s is alive: it answers the next probe and is not restarted', async () => {
+  expect((await confirm((t) => (t < 6_100 ? 'silent' : 'alive'), COST)).alive).toBe(true);
+});
+
+test('a refused connection is confirmed quickly', async () => {
+  const r = await confirm(() => 'down', COST);
+  expect(r.alive).toBe(false);
+  expect(r.ms).toBeLessThan(1_500);
+});
+
+test('a worker that never answers is still reclaimed, once the limit is reached', async () => {
+  const r = await confirm(() => 'silent', COST);
+  expect(r.alive).toBe(false);
+  expect(r.ms).toBeGreaterThanOrEqual(SILENT_WORKER_CONFIRM_MS);
+  expect(r.ms).toBeLessThan(SILENT_WORKER_CONFIRM_MS + 3_500);
 });

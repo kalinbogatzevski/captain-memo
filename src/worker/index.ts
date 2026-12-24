@@ -1212,6 +1212,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
       else obsQueue.markPermanent(permanentIds, permanentReason);
     }
 
+    if (doneIds.length > 0) failedBatchStreak = 0;   // something summarized, whatever else the batch carried
     if (failedOver) {
       // A batch can carry BOTH an overload and a permanent (different groups, different failures),
       // and the demotion then replaced the very API that was overloading. Backing the NEW provider
@@ -1233,7 +1234,6 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     } else if (doneIds.length > 0) {
       // A clean summarize means the API recovered — clear the cooldown + streak.
       overloadStreak = 0;
-      failedBatchStreak = 0;
       summarizerCooldownUntil = 0;
       // Only a FULLY clean cycle clears the reason: a batch that summarized 19 of 20
       // still has something worth showing for the 20th. And once a provider has been DEMOTED the
