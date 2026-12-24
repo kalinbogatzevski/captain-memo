@@ -29,6 +29,14 @@ var __esm = (fn, res, err) => () => {
 // src/shared/paths.ts
 import { homedir } from "os";
 import { join } from "path";
+function workerBaseUrl(port = process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT) {
+  exemptWorkerFromProxy();
+  return `http://127.0.0.1:${port}`;
+}
+function exemptWorkerFromProxy() {
+  const hosts = [process.env.NO_PROXY, process.env.no_proxy, "127.0.0.1"].flatMap((v) => (v ?? "").split(",")).map((h) => h.trim()).filter(Boolean);
+  process.env.NO_PROXY = process.env.no_proxy = hosts.includes("*") ? "*" : [...new Set(hosts)].join(",");
+}
 var DATA_DIR, META_DB_PATH, QUEUE_DB_PATH, OBSERVATIONS_DB_PATH, PENDING_EMBED_DB_PATH, VECTOR_DB_DIR, LOGS_DIR, ARCHIVE_DIR, CONFIG_PATH, CONFIG_DIR, WORKER_ENV_PATH, DEFAULT_WORKER_PORT = 39888, ENV_HOOK_TIMEOUT_MS = "CAPTAIN_MEMO_HOOK_TIMEOUT_MS", DEFAULT_HOOK_TIMEOUT_MS = 1500, NATIVE_PROMPT_HOOK_TIMEOUT_S = 5, DEFAULT_STOP_DRAIN_BUDGET_MS = 5000, DEFAULT_REMEMBER_DIR;
 var init_paths = __esm(() => {
   DATA_DIR = process.env.CAPTAIN_MEMO_DATA_DIR ?? join(homedir(), ".captain-memo");
@@ -110,7 +118,8 @@ function loadWorkerEnv(onlyKey) {
       if (eq <= 0)
         continue;
       const key = line.slice(0, eq).trim();
-      if (!key || onlyKey !== undefined && key !== onlyKey || key in process.env)
+      const ours = /^no_proxy$/i.test(key) && process.env[key] === "127.0.0.1";
+      if (!key || onlyKey !== undefined && key !== onlyKey || key in process.env && !ours)
         continue;
       let val = line.slice(eq + 1).trim();
       if (val.length >= 2 && (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'"))) {
@@ -120,6 +129,7 @@ function loadWorkerEnv(onlyKey) {
       loadedKeys.add(key);
     }
   }
+  exemptWorkerFromProxy();
 }
 var loadedKeys;
 var init_worker_env = __esm(() => {
@@ -209,6 +219,7 @@ function readWorkerToken(path = WORKER_TOKEN_PATH) {
   }
 }
 function workerAuthHeaders(path = WORKER_TOKEN_PATH) {
+  exemptWorkerFromProxy();
   const t = readWorkerToken(path);
   return t ? { [WORKER_TOKEN_HEADER]: t } : {};
 }
@@ -701,7 +712,7 @@ var init_shared2 = __esm(() => {
   HOOK_LOG_DIR = join4(homedir3(), ".captain-memo", "logs");
   HOOK_LOG_FILE = join4(HOOK_LOG_DIR, "hook.log");
   HOOK_LOG_ROTATE_BYTES = 10 * 1024 * 1024;
-  WORKER_BASE = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
+  WORKER_BASE = workerBaseUrl();
 });
 
 // src/shared/vacuum-lock.ts
@@ -1472,7 +1483,7 @@ var package_default;
 var init_package = __esm(() => {
   package_default = {
     name: "captain-memo",
-    version: "1.0.1",
+    version: "1.0.2",
     description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder.",
     type: "module",
     private: true,

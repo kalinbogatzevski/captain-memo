@@ -15404,6 +15404,14 @@ var CONFIG_PATH = join(DATA_DIR, "config.json");
 var CONFIG_DIR = process.env.CAPTAIN_MEMO_CONFIG_DIR ?? (process.platform === "win32" ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "captain-memo") : join(homedir(), ".config", "captain-memo"));
 var WORKER_ENV_PATH = join(CONFIG_DIR, "worker.env");
 var DEFAULT_WORKER_PORT = 39888;
+function workerBaseUrl(port = process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT) {
+  exemptWorkerFromProxy();
+  return `http://127.0.0.1:${port}`;
+}
+function exemptWorkerFromProxy() {
+  const hosts = [process.env.NO_PROXY, process.env.no_proxy, "127.0.0.1"].flatMap((v) => (v ?? "").split(",")).map((h) => h.trim()).filter(Boolean);
+  process.env.NO_PROXY = process.env.no_proxy = hosts.includes("*") ? "*" : [...new Set(hosts)].join(",");
+}
 var DEFAULT_REMEMBER_DIR = join(homedir(), ".claude", "memory");
 
 // src/shared/worker-env.ts
@@ -15436,7 +15444,8 @@ function loadWorkerEnv(onlyKey) {
       if (eq <= 0)
         continue;
       const key = line.slice(0, eq).trim();
-      if (!key || onlyKey !== undefined && key !== onlyKey || key in process.env)
+      const ours = /^no_proxy$/i.test(key) && process.env[key] === "127.0.0.1";
+      if (!key || onlyKey !== undefined && key !== onlyKey || key in process.env && !ours)
         continue;
       let val = line.slice(eq + 1).trim();
       if (val.length >= 2 && (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'"))) {
@@ -15446,11 +15455,12 @@ function loadWorkerEnv(onlyKey) {
       loadedKeys.add(key);
     }
   }
+  exemptWorkerFromProxy();
 }
 // package.json
 var package_default = {
   name: "captain-memo",
-  version: "1.0.1",
+  version: "1.0.2",
   description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder.",
   type: "module",
   private: true,
@@ -15631,6 +15641,7 @@ function readWorkerToken(path = WORKER_TOKEN_PATH) {
   }
 }
 function workerAuthHeaders(path = WORKER_TOKEN_PATH) {
+  exemptWorkerFromProxy();
   const t = readWorkerToken(path);
   return t ? { [WORKER_TOKEN_HEADER]: t } : {};
 }
@@ -15854,7 +15865,7 @@ var RULES = [
 var HOOK_LOG_DIR = join4(homedir3(), ".captain-memo", "logs");
 var HOOK_LOG_FILE = join4(HOOK_LOG_DIR, "hook.log");
 var HOOK_LOG_ROTATE_BYTES = 10 * 1024 * 1024;
-var WORKER_BASE = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
+var WORKER_BASE = workerBaseUrl();
 function resolveProjectId(cwd) {
   if (process.env.CAPTAIN_MEMO_PROJECT_ID && !workerEnvLoadedKeys().has("CAPTAIN_MEMO_PROJECT_ID"))
     return process.env.CAPTAIN_MEMO_PROJECT_ID;
@@ -16104,7 +16115,7 @@ async function callWorker(base, path, init = {}, opts = {}) {
 
 // src/mcp-server.ts
 loadWorkerEnv();
-var WORKER_BASE2 = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
+var WORKER_BASE2 = workerBaseUrl();
 var _sid = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 10);
 function resolveWorkBoardSessionId(env = process.env) {
   return env.CLAUDE_CODE_SESSION_ID || `mcp-${_sid()}`;
