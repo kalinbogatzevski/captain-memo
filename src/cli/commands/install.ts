@@ -23,7 +23,7 @@ import { spawnSync } from 'child_process';
 import { printMiniBanner } from '../banner.ts';
 import { isWindows, isMac, homeOf, invokingAccount, actsForSudoUser, totalMemGb, diskFreeGb, whichBun as probeBun } from '../../shared/platform.ts';
 import { ensureExtensionCapableSqlite } from '../../shared/sqlite-extensions.ts';
-import { WORKER_ENV_PATH, CONFIG_DIR, LOGS_DIR, DATA_DIR, DEFAULT_WORKER_PORT, DEFAULT_CODEX_MODEL, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_CODE_MODEL, AGY_CHILD_ENV } from '../../shared/paths.ts';
+import { WORKER_ENV_PATH, CONFIG_DIR, LOGS_DIR, DATA_DIR, DEFAULT_WORKER_PORT, workerBaseUrl, DEFAULT_CODEX_MODEL, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_CODE_MODEL, AGY_CHILD_ENV } from '../../shared/paths.ts';
 import { backupWorkerEnv, restoreWorkerEnvBackup } from '../../shared/worker-env.ts';
 import { summarizerLogins, probeSummarizerLogins, type SummarizerLogins } from '../../shared/summarizer-login.ts';
 import { getServiceManager } from '../../services/service-manager/index.ts';
@@ -1427,12 +1427,12 @@ async function installWindows(args: string[], opts: InstallOptions): Promise<num
   // ----- health probe -----
   header('Health probe');
   try {
-    const res = await fetch(`http://localhost:${port}/health`, { signal: AbortSignal.timeout(5_000) });   // an orphaned listener would otherwise hang the installer
+    const res = await fetch(`${workerBaseUrl(port)}/health`, { signal: AbortSignal.timeout(5_000) });   // an orphaned listener would otherwise hang the installer
     const body = await res.text();
-    if (res.ok && body.includes('"healthy":true')) ok(`worker is responding on http://localhost:${port}`);
+    if (res.ok && body.includes('"healthy":true')) ok(`worker is responding on ${workerBaseUrl(port)}`);
     else warn(`worker responded but not yet healthy (HTTP ${res.status}) — initial indexing on a large corpus can take minutes`);
   } catch {
-    warn(`worker not yet responding on http://localhost:${port} (initial indexing can take minutes — check ${join(LOGS_DIR, 'worker.log')})`);
+    warn(`worker not yet responding on ${workerBaseUrl(port)} (initial indexing can take minutes — check ${join(LOGS_DIR, 'worker.log')})`);
   }
 
   header('Wiring other AI tools (shared memory)');

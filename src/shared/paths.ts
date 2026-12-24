@@ -25,6 +25,21 @@ export const CONFIG_DIR = process.env.CAPTAIN_MEMO_CONFIG_DIR ?? (
 export const WORKER_ENV_PATH = join(CONFIG_DIR, 'worker.env');
 
 export const DEFAULT_WORKER_PORT = 39888;
+/** Where a client on this machine reaches the worker: the address it binds, never the name localhost. That name can resolve to ::1, which the
+ *  worker does not hold, so another user of the machine could listen there and be handed the worker token (24 Dec 2026). */
+export function workerBaseUrl(port: string | number = process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT): string {
+  exemptWorkerFromProxy();
+  return `http://127.0.0.1:${port}`;
+}
+
+/** Bun sends a loopback request through HTTP_PROXY too, token included, unless NO_PROXY names its host. Setting it here works from Bun
+ *  1.3.12; 1.3.10 and older read the proxy settings at launch only (measured 24 Dec 2026), so there NO_PROXY=127.0.0.1 must be set before. */
+export function exemptWorkerFromProxy(): void {
+  // Both spellings get the one merged list: whichever a client reads, a list set under the other name still counts.
+  const hosts = [process.env.NO_PROXY, process.env.no_proxy, '127.0.0.1'].flatMap((v) => (v ?? '').split(',')).map((h) => h.trim()).filter(Boolean);
+  process.env.NO_PROXY = process.env.no_proxy = hosts.includes('*') ? '*' : [...new Set(hosts)].join(',');
+}
+
 export const DEFAULT_VOYAGE_ENDPOINT = 'http://localhost:8124/v1/embeddings';
 
 // Plan-2 additions ─────────────────────────────────────────────────────

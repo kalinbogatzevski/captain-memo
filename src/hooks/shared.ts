@@ -13,7 +13,7 @@ import { appendFileSync, mkdirSync, statSync, renameSync, existsSync } from 'fs'
 import { homedir } from 'os';
 import { join, resolve, isAbsolute } from 'path';
 import { fileURLToPath } from 'url';
-import { DEFAULT_WORKER_PORT } from '../shared/paths.ts';
+import { workerBaseUrl } from '../shared/paths.ts';
 import { detectRepoRootSync } from '../worker/branch.ts';
 import { loadWorkerEnv, workerEnvLoadedKeys } from '../shared/worker-env.ts';
 import { workerInstalled } from '../shared/install-state.ts';
@@ -80,7 +80,7 @@ export function logHookError(event: string, err: unknown): void {
   }
 }
 
-const WORKER_BASE = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
+const WORKER_BASE = workerBaseUrl();
 
 /** Read all of stdin synchronously (Bun supports this via Bun.stdin). */
 export async function readStdinJson<T = unknown>(): Promise<T> {

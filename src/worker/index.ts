@@ -4822,7 +4822,7 @@ export async function runWorkerCli(): Promise<void> {
   const handle = await startWorker(opts);
   clearTransition();                   // listening — no longer in transition
   void refreshCodexApprovals();
-  console.log(`[worker] listening on http://localhost:${handle.port}`);
+  console.log(`[worker] listening on http://127.0.0.1:${handle.port}`);
 
   const shutdown = async () => {
     await handle.stop();

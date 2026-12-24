@@ -4,7 +4,7 @@
 //
 // Two things per tool:
 //   1. Register the MCP server  → `bun <REPO_ROOT>/plugin/dist/mcp-server.js`
-//      (a stdio bridge to the worker on http://localhost:39888 — every tool
+//      (a stdio bridge to the worker on http://127.0.0.1:39888 — every tool
 //      reuses the same worker/corpus). This is the MUST-HAVE.
 //   2. Install the portable skill (skills/captain-memo/SKILL.md) into the tool's
 //      skills/rules dir → tells the model WHEN to recall. Best-effort: a skill

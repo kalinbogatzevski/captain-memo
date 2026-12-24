@@ -8,6 +8,10 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- The CLI, the hooks and the MCP server call the worker at `127.0.0.1`, the address it binds, instead of `localhost`, and not
+  through `HTTP_PROXY` (needs Bun 1.3.12; with an older Bun and a proxy, set `NO_PROXY=127.0.0.1` yourself).
+
 ## [1.0.1] — 2026-12-24
 
 Fixes for two problems reported by srvsrv on GitHub, who also wrote two of the fixes.

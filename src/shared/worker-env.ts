@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, renameSync, chmodSync } from 'fs';
 import { spawnSync } from 'child_process';
 import { dirname } from 'path';
-import { WORKER_ENV_PATH } from './paths.ts';
+import { WORKER_ENV_PATH, exemptWorkerFromProxy } from './paths.ts';
 
 /** Candidate worker.env locations, in precedence order (first existing wins per key,
  *  but every file is read so a later file can supply keys an earlier one omitted). */
@@ -127,7 +127,8 @@ export function loadWorkerEnv(onlyKey?: string): void {
       const eq = line.indexOf('=');
       if (eq <= 0) continue;
       const key = line.slice(0, eq).trim();
-      if (!key || (onlyKey !== undefined && key !== onlyKey) || key in process.env) continue;
+      const ours = /^no_proxy$/i.test(key) && process.env[key] === '127.0.0.1';   // exemptWorkerFromProxy ran before this file was read
+      if (!key || (onlyKey !== undefined && key !== onlyKey) || (key in process.env && !ours)) continue;
       let val = line.slice(eq + 1).trim();
       if (
         val.length >= 2 &&
@@ -139,4 +140,5 @@ export function loadWorkerEnv(onlyKey?: string): void {
       loadedKeys.add(key);
     }
   }
+  exemptWorkerFromProxy();
 }

@@ -190,7 +190,7 @@ if [ $(( $(date +%s) - $(stat -c %Y "$cm_stamp" 2>/dev/null || echo 0) )) -gt 60
     # renamed into place when non-empty, so a killed fetch can never publish an empty cache.
     # /stats needs the worker token (#229). Piped to curl as a header file (-H @-), never on argv where ps shows it.
     cm_tok="${CAPTAIN_MEMO_CONFIG_DIR:-$HOME/.config/captain-memo}/worker.token"
-    nohup bash -c "{ printf 'x-captain-memo-worker-token: '; cat '${cm_tok}' 2>/dev/null; } | curl -s -m 5 -H @- 'http://127.0.0.1:${CAPTAIN_MEMO_WORKER_PORT:-39888}/stats' \
+    nohup bash -c "{ printf 'x-captain-memo-worker-token: '; cat '${cm_tok}' 2>/dev/null; } | curl -s --noproxy 127.0.0.1 -m 5 -H @- 'http://127.0.0.1:${CAPTAIN_MEMO_WORKER_PORT:-39888}/stats' \
         | jq -r '.version // \"\"' > '${cm_cache}.new' 2>/dev/null; \
         if [ -s '${cm_cache}.new' ]; then mv -f '${cm_cache}.new' '${cm_cache}'; \
         else rm -f '${cm_cache}.new'; fi" >/dev/null 2>&1 </dev/null &

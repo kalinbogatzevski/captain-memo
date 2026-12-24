@@ -24,7 +24,7 @@
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { CONFIG_DIR } from './paths.ts';
+import { CONFIG_DIR, exemptWorkerFromProxy } from './paths.ts';
 import { lockWorkerEnvFile } from './worker-env.ts';
 
 export const WORKER_TOKEN_HEADER = 'x-captain-memo-worker-token';
@@ -54,6 +54,7 @@ export function readWorkerToken(path: string = WORKER_TOKEN_PATH): string | null
 
 /** The header every local caller sends; {} when there is no secret to send (the worker then decides). */
 export function workerAuthHeaders(path: string = WORKER_TOKEN_PATH): Record<string, string> {
+  exemptWorkerFromProxy();   // every request that carries the token gets its headers here, so none of them leaves through a proxy
   const t = readWorkerToken(path);
   return t ? { [WORKER_TOKEN_HEADER]: t } : {};
 }
@@ -88,7 +89,7 @@ const LOG_EVERY_MS = 3_600_000;
  *  Origin) picks it. Past this many routes, new ones count under one `other` row, so a flood of distinct paths can
  *  neither grow the maps without end nor write one log line per path; a key is cut to KEY_MAX characters. */
 const MAX_ROUTES = 64;
-/** Every local client calls http://localhost:<port> or 127.0.0.1 (an ssh -L tunnel keeps that Host too). A page on a
+/** Every local client calls http://127.0.0.1:<port> (workerBaseUrl), older ones localhost (an ssh -L tunnel keeps that Host too). A page on a
  *  DNS-rebound name reaches the loopback port same-origin, so its GET carries no Origin and it can read the answer;
  *  only its Host header gives it away. Matters for tokenless calls in warn mode only: enforce needs the token. */
 const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;

@@ -243,7 +243,7 @@ export async function startThreadedWorker(port: number): Promise<WorkerHandle> {
     try { (engine as Worker | null)?.terminate(); } catch { /* ignore */ }
     const opts = await buildWorkerOptionsFromEnv();
     const handle = await startWorker(opts);
-    console.log(`[worker] listening on http://localhost:${handle.port} (single-threaded fallback: threaded engine unavailable)`);
+    console.log(`[worker] listening on http://127.0.0.1:${handle.port} (single-threaded fallback: threaded engine unavailable)`);
     return handle;
   }
 
@@ -396,7 +396,7 @@ export async function startThreadedWorker(port: number): Promise<WorkerHandle> {
 
   // Keep this exact "(threaded: …)" wording — operators (and the upgrade smoke check) grep for it.
   // Include the reader count so the boot line reflects the actual topology.
-  console.log(`[worker] listening on http://localhost:${server.port ?? port} (threaded: thin HTTP main + 1 writer + ${POOL_SIZE} reader${POOL_SIZE === 1 ? '' : 's'})`);
+  console.log(`[worker] listening on http://127.0.0.1:${server.port ?? port} (threaded: thin HTTP main + 1 writer + ${POOL_SIZE} reader${POOL_SIZE === 1 ? '' : 's'})`);
 
   return {
     port: server.port ?? port,

@@ -1,8 +1,8 @@
-import { DEFAULT_WORKER_PORT } from '../shared/paths.ts';
+import { workerBaseUrl } from '../shared/paths.ts';
 import { callWorker, healthFailureReason, WorkerCallError } from '../shared/worker-call.ts';
 import { inFlightHint } from '../shared/worker-deadlines.ts';
 
-const BASE = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
+const BASE = workerBaseUrl();
 export { WorkerCallError };
 
 // Every call goes through callWorker: a 3 s /health preflight (cached 5 s) and a deadline from the worker's own

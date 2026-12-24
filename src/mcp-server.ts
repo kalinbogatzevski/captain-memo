@@ -9,7 +9,7 @@ import { customAlphabet } from 'nanoid';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
-import { DEFAULT_WORKER_PORT } from './shared/paths.ts';
+import { workerBaseUrl } from './shared/paths.ts';
 import { loadWorkerEnv } from './shared/worker-env.ts';
 import { VERSION } from './shared/version.ts';
 import { resolveProjectId, absoluteClaimFiles } from './hooks/shared.ts';
@@ -24,7 +24,7 @@ export { absoluteClaimFiles };
 // when Claude Code launches the MCP server without that var in its environment.
 loadWorkerEnv();
 
-const WORKER_BASE = `http://localhost:${process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT}`;
+const WORKER_BASE = workerBaseUrl();
 
 // Fallback session id for work_set/work_active/work_clear when the caller omits session_id —
 // one per MCP server process, so a tool call without an explicit id still has a stable identity.
