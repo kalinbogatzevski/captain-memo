@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 import { workerBaseUrl } from '../../src/shared/paths.ts';
 import { workerAuthHeaders } from '../../src/shared/worker-auth.ts';
 
@@ -29,7 +30,7 @@ test('a NO_PROXY in worker.env still counts when the worker URL was built before
   const dir = mkdtempSync(join(tmpdir(), 'cm-noproxy-'));
   try {
     writeFileSync(join(dir, 'worker.env'), 'NO_PROXY=intra.example\n');
-    const shared = join(import.meta.dir, '../../src/shared');
+    const shared = pathToFileURL(join(import.meta.dir, '../../src/shared')).href;   // a bare Windows path loses its backslashes inside the import string
     const { NO_PROXY: _a, no_proxy: _b, ...rest } = process.env;
     const r = Bun.spawnSync([process.execPath, '-e', `import { workerBaseUrl } from '${shared}/paths.ts'; import { loadWorkerEnv } from '${shared}/worker-env.ts'; workerBaseUrl(1); loadWorkerEnv(); console.log(process.env.NO_PROXY, process.env.no_proxy)`],
       { env: { ...rest, CAPTAIN_MEMO_CONFIG_DIR: dir }, timeout: 20_000 });
