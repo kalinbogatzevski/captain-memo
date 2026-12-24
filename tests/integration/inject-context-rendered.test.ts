@@ -63,8 +63,9 @@ test('at a budget too small for every header: hit_count, k=, the recall audit an
   expect(r.envelope).toContain(`k="${shown.length}"`);
   expect(r.envelope).toContain(`## Session memory (${shown.length} results)`);
   const auditPath = join(workDir, 'recall-audit.jsonl');
-  // The audit line is appended asynchronously: wait for a whole line, not just the file (it can exist, still empty).
-  const lastLine = () => (existsSync(auditPath) ? readFileSync(auditPath, 'utf8') : '').split('\n').filter(Boolean).at(-1);
+  // The audit line is appended asynchronously, and the search above writes a line too: wait for a whole line of the
+  // injection itself, the only kind with injected_tokens.
+  const lastLine = () => (existsSync(auditPath) ? readFileSync(auditPath, 'utf8') : '').split('\n').filter((l) => l.includes('"injected_tokens"')).at(-1);
   for (let i = 0; i < 100 && !lastLine()?.endsWith('}'); i++) await new Promise((res) => setTimeout(res, 20));
   const audit = JSON.parse(lastLine()!) as { hits: Array<{ doc_id: string }> };
   expect(audit.hits).toHaveLength(shown.length);
