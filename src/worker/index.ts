@@ -103,7 +103,7 @@ import { resolveRankConfig, type RankConfig } from './search-config.ts';
 import { applyTemporalRerank } from './temporal-intent.ts';
 import { getDreamStats } from './dream-stats.ts';
 import { Summarizer, type SummarizerTransport } from './summarizer.ts';
-import { classifySummarizeFailure, computeBackoffMs, isAuthShapedFailure } from './summarizer-backoff.ts';
+import { classifySummarizeFailure, computeBackoffMs, isAuthShapedFailure, stallBackoffMs } from './summarizer-backoff.ts';
 import { findDedupGroupsByCluster } from './dedup-candidates.ts';
 import { CaptureState } from './capture/state.ts';
 import { createCodexSource } from './capture/codex-source.ts';
@@ -839,6 +839,9 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   // wait in the queue and are NOT dead-lettered while the API is down.
   let summarizerCooldownUntil = 0;
   let overloadStreak = 0;
+  /** Consecutive batches in which a 'retryable' failure occurred and NOTHING summarized. Reset by
+   *  any batch that summarizes something. Drives stallBackoffMs — see summarizer-backoff.ts. */
+  let failedBatchStreak = 0;
   /** Consecutive batches that ended in a NON-auth permanent failure (400/404/422…). Reset by any
    *  clean batch. Auth-shaped failures bypass this entirely — see the demotion block. */
   let permanentStreak = 0;
@@ -1215,6 +1218,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
       // off for up to 10 minutes because its predecessor was struggling would stall the pipeline
       // for no reason — the streak belongs to the provider, so it dies with it.
       overloadStreak = 0;
+      failedBatchStreak = 0;
       summarizerCooldownUntil = 0;
     } else if (overloadedIds.length > 0) {
       // The API looked overloaded/down — back off the whole obs-batch loop so we
@@ -1229,12 +1233,27 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
     } else if (doneIds.length > 0) {
       // A clean summarize means the API recovered — clear the cooldown + streak.
       overloadStreak = 0;
+      failedBatchStreak = 0;
       summarizerCooldownUntil = 0;
       // Only a FULLY clean cycle clears the reason: a batch that summarized 19 of 20
       // still has something worth showing for the 20th. And once a provider has been DEMOTED the
       // reason is history worth keeping until restart — the new provider's first success must not
       // erase the only record of why the old one was retired.
       if (failedIds.length === 0 && permanentIds.length === 0 && demoted.length === 0) lastSummarizerError = null;
+    } else if (failedIds.length > 0) {
+      // Nothing summarized and the failure was not recognised as an outage or a dead provider. One
+      // such batch is a bad item; a run of them is a provider whose error we failed to read, and
+      // without this the loop retried it every tick for as long as it lasted. Pace only: the rows
+      // were already disposed of by markFailed above.
+      failedBatchStreak++;
+      const stallMs = stallBackoffMs(failedBatchStreak);
+      if (stallMs > 0) {
+        summarizerCooldownUntil = Date.now() + stallMs;
+        invalidateStats();
+        console.error(
+          `[obs-batch] ${failedBatchStreak} batches in a row summarized nothing — pausing ${Math.round(stallMs / 1000)}s: ${retryReason}`,
+        );
+      }
     }
 
     if (observations_created > 0) invalidateStats(); // new obs → /stats counts changed
@@ -3142,7 +3161,7 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
               ? Math.floor(summarizerCooldownUntil / 1000)
               : 0,
             last_error: lastSummarizerError,
-            consecutive_failures: overloadStreak,
+            consecutive_failures: Math.max(overloadStreak, failedBatchStreak),
           },
           // Cross-AI capture sources active on this host (codex/agy/gemini/kimi/opencode),
           // so `doctor` / `config show` can report which non-Claude tools feed observations.

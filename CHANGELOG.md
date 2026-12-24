@@ -10,6 +10,18 @@ All notable changes to captain-memo are documented here. The format follows
 
 ### Fixed
 - Work-board overrides omit holders whose processes have exited once the grace period has passed.
+- `claude-code` summarizer: an expired `claude` login ("Failed to authenticate: …") is now recognised as a dead
+  provider, so the worker fails over or stops instead of retrying it on every tick (#13).
+- `claude-code` summarizer: `claude -p` runs with `--no-session-persistence`, so a summarize call no longer leaves a
+  transcript under `~/.claude/projects/`. One workstation had collected 73,000 of them (11 GB) in 24 days (#13).
+- A run of batches that summarize nothing now pauses the queue loop (15 s, doubling to 10 min) whatever the error
+  says; `stats` reports it as `consecutive_failures` (#13).
+
+### Changed
+- `claude-code` summarizer: each call runs without settings files, hooks, plugins, MCP servers, skills or tools
+  (measured for a one-line prompt: 54,922 → 4,743 input tokens, 6.7 → 1.8 s). Set
+  `CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION=1` if your `claude` only works through its settings file (an
+  `apiKeyHelper`, a proxy or gateway under `env`).
 
 ## [1.0.0] — 2026-12-18
 

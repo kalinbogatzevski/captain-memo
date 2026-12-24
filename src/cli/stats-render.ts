@@ -43,7 +43,8 @@ export interface StatsResponse {
     cooldown_until_epoch?: number;
     /** Verbatim last summarize failure, so the reason is visible without journalctl. */
     last_error?: string | null;
-    /** Consecutive overloaded cycles — drives the exponential backoff. */
+    /** Consecutive overloaded cycles, or consecutive batches that summarized nothing — whichever
+     *  run is longer. Either drives the exponential backoff. */
     consecutive_failures?: number;
   };
   embedder: { model: string; endpoint: string };

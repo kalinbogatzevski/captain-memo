@@ -18,8 +18,12 @@ export type SummarizeFailureKind = 'permanent' | 'overloaded' | 'retryable';
 /** Statusless failures that mean "this provider cannot work here": no/expired credential, or the
  *  CLI it shells out to is missing. Shared by the classifier and isAuthShapedFailure so the two
  *  can never drift apart. */
+// `authenticat` (not `authentication`): the `claude` CLI words an expired login as "Failed to
+// authenticate: this login reached its time limit and cannot be renewed". Under the longer word that
+// read as 'retryable', so a lapsed login was retried every tick with no backoff and no failover:
+// 73,000 failed `claude -p` runs in 24 days on one workstation (2026-12-01 to 2026-12-24).
 const AUTH_SHAPED_RE =
-  /no oauth token|invalid api key|invalid x-api-key|authentication|unauthorized|executable not found|enoent|command not found/;
+  /no oauth token|invalid api key|invalid x-api-key|authenticat|unauthorized|executable not found|enoent|command not found/;
 
 /**
  * Classify a summarize() failure. `status` (the HTTP status the transport attached
@@ -60,6 +64,28 @@ export function classifySummarizeFailure(message: string, status?: number): Summ
 export function isAuthShapedFailure(message: string, status?: number): boolean {
   if (typeof status === 'number' && Number.isFinite(status)) return status === 401 || status === 403;
   return AUTH_SHAPED_RE.test(message.toLowerCase());
+}
+
+/** Consecutive batches in which NOTHING summarized before the loop starts pausing. Two is still
+ *  one unlucky item being retried; three in a row with not one success is the provider. */
+export const STALL_AFTER_FAILED_BATCHES = 3;
+
+/**
+ * Cooldown for a run of batches that failed outright as 'retryable', or 0 while the run is short.
+ *
+ * The net under the classifier. `permanent` and `overloaded` are recognised by status or by WORDING,
+ * and wording is a guess about text someone else writes: the `claude` CLI said "Failed to
+ * authenticate" where the list had "authentication", so a lapsed login read as 'retryable' and was
+ * retried every 5 s tick for 24 days. This rule needs no wording. A provider that cannot work fails
+ * every batch whatever it calls the reason, so the count alone is the signal.
+ *
+ * It only PACES. Rows keep walking the markFailed ladder exactly as before, so a genuinely bad item
+ * still dead-letters and the queue cannot wedge behind it; a broken provider now costs one attempt
+ * per cooldown (up to 10 min) instead of one per tick.
+ */
+export function stallBackoffMs(failedBatchStreak: number, opts: BackoffOpts = {}): number {
+  if (failedBatchStreak < STALL_AFTER_FAILED_BATCHES) return 0;
+  return computeBackoffMs(failedBatchStreak - STALL_AFTER_FAILED_BATCHES + 1, 0, opts);
 }
 
 export interface BackoffOpts {
