@@ -2,7 +2,22 @@
 // summarizer DELAY its queries when the Anthropic API is overloaded/down, instead
 // of hammering it every 5s (field 2026-06-02: bursts of HTTP 529 overloaded_error).
 import { test, expect } from 'bun:test';
-import { classifySummarizeFailure, computeBackoffMs, isAuthShapedFailure } from '../../src/worker/summarizer-backoff.ts';
+import { classifySummarizeFailure, computeBackoffMs, isAuthShapedFailure, stallBackoffMs, STALL_AFTER_FAILED_BATCHES } from '../../src/worker/summarizer-backoff.ts';
+
+// ---- stallBackoffMs ---------------------------------------------------------
+// The net under the classifier: a run of batches that summarized nothing pauses the loop
+// whatever the error was called.
+
+test('a short run of failed batches does not pause (one bad item is not an outage)', () => {
+  for (let n = 0; n < STALL_AFTER_FAILED_BATCHES; n++) expect(stallBackoffMs(n)).toBe(0);
+});
+
+test('from the threshold on, the pause starts at the base step and doubles up to the cap', () => {
+  const top = { jitter: () => 1 };   // the top of the jitter window, so the numbers are exact
+  expect(stallBackoffMs(STALL_AFTER_FAILED_BATCHES, top)).toBe(15_000);
+  expect(stallBackoffMs(STALL_AFTER_FAILED_BATCHES + 1, top)).toBe(30_000);
+  expect(stallBackoffMs(STALL_AFTER_FAILED_BATCHES + 40, top)).toBe(600_000);
+});
 
 // ---- classifySummarizeFailure ----------------------------------------------
 
@@ -37,6 +52,17 @@ test('statusless network/timeout errors → overloaded', () => {
 
 test('statusless auth/token errors → permanent', () => {
   expect(classifySummarizeFailure('claude-oauth: no OAuth token found ...')).toBe('permanent');
+});
+
+// The `claude` CLI's wording for a lapsed login, verbatim from the field (2026-12-24). It says
+// "authenticate", not "authentication", and read as 'retryable': retried every tick for 24 days.
+const EXPIRED_CLI_LOGIN =
+  'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` '
+  + 'to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs';
+
+test('an expired `claude` CLI login → permanent AND auth-shaped (demote, never a retry storm)', () => {
+  expect(classifySummarizeFailure(EXPIRED_CLI_LOGIN)).toBe('permanent');
+  expect(isAuthShapedFailure(EXPIRED_CLI_LOGIN)).toBe(true);
 });
 
 test('schema/JSON parse failures (no status) → retryable (per-item, bounded retries)', () => {

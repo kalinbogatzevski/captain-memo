@@ -47,6 +47,13 @@ test('claude-code transport — passes correct CLI flags', async () => {
   expect(cmd[cmd.indexOf('--model') + 1]).toBe('claude-haiku-4-6');
   expect(cmd[cmd.indexOf('--append-system-prompt') + 1]).toBe('SYS');
   expect(cmd[cmd.indexOf('--output-format') + 1]).toBe('json');
+  // a summarize call leaves no transcript behind (73,000 of them piled up on one workstation)
+  expect(cmd).toContain('--no-session-persistence');
+  // and boots no hooks, plugins, MCP servers, skills or tools: the two '' are real arguments
+  expect(cmd[cmd.indexOf('--setting-sources') + 1]).toBe('');
+  expect(cmd[cmd.indexOf('--tools') + 1]).toBe('');
+  expect(cmd).toContain('--strict-mcp-config');
+  expect(cmd).toContain('--disable-slash-commands');
   // user prompt is the last arg
   // the batch rides on STDIN, never as an argument (Windows' 32 K command-line cap; NUL bytes)
   expect(fake.lastStdin).toBe('USR');

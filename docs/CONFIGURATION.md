@@ -274,6 +274,7 @@ A service that cannot load its model stays up instead of crash-looping: `/health
 | `CAPTAIN_MEMO_SUMMARIZER_MODEL` | provider-dependent | `claude-haiku-4-5` for `claude-oauth` / `anthropic` / `openai-compatible`; the alias `haiku` for `claude-code` (the CLI resolves it to the current release); the `default` sentinel — send no model, let the account choose — for `codex` and `agy`. |
 | `CAPTAIN_MEMO_SUMMARIZER_FALLBACKS` | provider-dependent | Tried in order on `model_not_found`. `claude-haiku-4-5-20251001,claude-sonnet-5` for the API providers; `default` for the three agent CLIs — the floor under any model you pin, so a retired name never leaves the summarizer with nothing to call. |
 | `CAPTAIN_MEMO_SUMMARIZER_TIMEOUT_MS` | `60000` (`120000` for `codex` and `agy`) | Per-call limit for `claude-oauth`, `claude-code`, `codex` and `agy`. The `anthropic` and `openai-compatible` providers do not read it. |
+| `CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION` | unset | `claude-code` only. By default each `claude -p` call runs lean: no settings files, hooks, plugins, MCP servers, skills or tools, which is about a tenth of the input tokens. Set to `1` if your `claude` only works through its settings file (an `apiKeyHelper`, a proxy or a gateway under `env`). |
 
 ### Hooks
 

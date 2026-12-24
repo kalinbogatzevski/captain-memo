@@ -57,6 +57,29 @@ export type SpawnFn = (args: {
   kill?: (signal?: string | number) => void;
 };
 
+/**
+ * Flags that cut a `claude -p` call down to what a summary needs: the batch in, one JSON object out.
+ *
+ * Without them every call boots a whole working session: the user's settings (so every SessionStart
+ * and UserPromptSubmit hook runs, Captain Memo's own included), every plugin, every MCP server, the
+ * skill listing and the built-in tools. Measured 2026-12-24 on a workstation with a dozen plugins,
+ * same one-line prompt: 54,922 input tokens and 6.7 s as a full session, 4,743 tokens and 1.8 s with
+ * these. The login is not a setting, so it survives (`--bare` is the flag that drops it).
+ *
+ * The two '' values are real arguments ("no sources", "no tools"); they survive Bun.spawn and the
+ * win32 `claude.cmd` shim (both probed).
+ *
+ * Opt out with CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION=1 on a machine whose `claude` only works through
+ * its settings file (an `apiKeyHelper`, a proxy or a gateway under `env`), which `--setting-sources ''`
+ * stops it reading.
+ */
+export const LEAN_SESSION_ARGS: readonly string[] = [
+  '--setting-sources', '',
+  '--strict-mcp-config',
+  '--disable-slash-commands',
+  '--tools', '',
+];
+
 export interface ClaudeCodeTransportOptions {
   spawn?: SpawnFn;
   /** Override the binary name; defaults to `claude`. */
@@ -82,6 +105,10 @@ export function createClaudeCodeTransport(opts: ClaudeCodeTransportOptions = {})
       ...(args.model && args.model !== CLAUDE_CODE_ACCOUNT_DEFAULT ? ['--model', args.model] : []),
       '--append-system-prompt', promptForSubprocess(args.system),
       '--output-format', 'json',
+      // A summarize call is never resumed, so its transcript is pure waste: each one is ~160 KB under
+      // ~/.claude/projects/<worker cwd>/, and a busy day writes thousands of them.
+      '--no-session-persistence',
+      ...(process.env.CAPTAIN_MEMO_CLAUDE_CODE_FULL_SESSION === '1' ? [] : LEAN_SESSION_ARGS),
       ...extraArgs,
     ];
     // The user prompt (the event batch) goes over STDIN — `claude -p` reads it there when no positional is
