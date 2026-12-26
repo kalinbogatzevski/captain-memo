@@ -8,6 +8,19 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] — 2026-12-26
+
+A fix for Windows, found and written by srvsrv on GitHub. No action is needed.
+
+### Fixed
+- Windows: the worker no longer keeps two processor cores busy after a watched folder is deleted. Codex deletes and creates its
+  own skill folders each time it starts, which was enough to cause it.
+- A watched folder that is deleted and comes back is watched again. Before, later changes in it could go unnoticed until the
+  worker restarted.
+
+### Changed
+- `bun run test:related` runs far fewer tests for a change inside the worker; CI still runs all of them after each push.
+
 ## [1.0.2] — 2026-12-24
 
 A security fix for how the tools on your machine reach the worker. No action is needed.
