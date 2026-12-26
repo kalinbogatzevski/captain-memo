@@ -99,6 +99,8 @@ interface WatchedDir {
   /** Matching files reported and not yet reported gone. */
   files: Set<string>;
   checkTimer: ReturnType<typeof setTimeout> | null;
+  /** Ends the wait for the first scan: a watch closed during it never emits 'ready'. */
+  scanDone: (() => void) | null;
   attaching: boolean;
 }
 
@@ -151,7 +153,7 @@ export class FileWatcher {
 
     // Deduplicate dirs
     this.dirs = [...new Set(targets.map(t => t.dir))].map(dir => ({
-      dir, watcher: null, identity: null, files: new Set<string>(), checkTimer: null, attaching: false,
+      dir, watcher: null, identity: null, files: new Set<string>(), checkTimer: null, scanDone: null, attaching: false,
     }));
     await Promise.all(this.dirs.map(entry => this.attach(entry)));
   }
@@ -189,6 +191,7 @@ export class FileWatcher {
     watcher.on('error', () => this.scheduleCheck(entry));
 
     await new Promise<void>(resolve => {
+      entry.scanDone = resolve;
       watcher.once('ready', () => resolve());
     });
   }
@@ -208,6 +211,7 @@ export class FileWatcher {
     const stale = entry.watcher;
     if (this.closed || !stale || now === entry.identity) return;
     entry.watcher = null;
+    entry.scanDone?.();
     console.error(`[FileWatcher] ${entry.dir} is not the folder its watch was opened on (deleted, replaced or new): the watch is closed and opens again once a folder is there`);
     await stale.close();
     this.reportVanished(entry);
@@ -265,6 +269,7 @@ export class FileWatcher {
       entry.checkTimer = null;
       if (entry.watcher) open.push(entry.watcher);
       entry.watcher = null;
+      entry.scanDone?.();
     }
     this.dirs = [];
     await Promise.all(open.map(w => w.close()));

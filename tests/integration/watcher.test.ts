@@ -208,3 +208,31 @@ test.skipIf(!onWindows)('FileWatcher — a folder that comes back later is watch
 
   expect(events.map(e => `${e.type} ${basename(e.path)}`)).toEqual(['add SKILL.md', 'change SKILL.md']);
 }, 15000);
+
+// chokidar never emits 'ready' for a watch that is closed during its first scan. The worker starts its watchers one
+// after another, so a start() that waits for it leaves the later ones unopened and the status at 'indexing'.
+test('FileWatcher — start() ends when a folder is replaced during its first scan', async () => {
+  const dir = join(workDir, 'big');
+  const fill = () => {
+    mkdirSync(dir);
+    for (let i = 0; i < 4000; i++) writeFileSync(join(dir, `f${i}.md`), 'x');
+  };
+  fill();
+  watcher = new FileWatcher({
+    paths: [join(dir, '*.md')],
+    debounceMs: 50,
+    onEvent: (type, path) => events.push({ type, path }),
+  });
+  const started = watcher.start().then(() => 'started');
+  await sleep(100);
+  rmSync(dir, { recursive: true, force: true });
+  fill();
+
+  expect(await Promise.race([started, sleep(8000).then(() => 'still waiting')])).toBe('started');
+
+  // Opened again on the new folder: a file written now is reported.
+  writeFileSync(join(dir, 'new.md'), 'written after the replacement');
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && !events.some(e => basename(e.path) === 'new.md')) await sleep(100);
+  expect(events.map(e => `${e.type} ${basename(e.path)}`)).toContain('add new.md');
+}, 30000);
