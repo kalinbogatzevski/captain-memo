@@ -1,6 +1,8 @@
 // scripts/related-tests.ts (Kalin, 12 Dec 2026): the tests a change can reach, instead of the whole suite. Run against this repo.
 import { test, expect } from 'bun:test';
-import { relatedTests, versionOnlyDiff } from '../../scripts/related-tests.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { relatedTests, versionOnlyDiff, WORKER_SMOKE } from '../../scripts/related-tests.ts';
 
 // Each call scans the repo (~2 s; more while the worker re-indexes), so a test making several calls needs more than bun's 5 s
 // default: a plain `bun test` of this file timed out at 6.1 s on 12 Dec 2026 (the package.json scripts pass --timeout 15000).
@@ -17,6 +19,17 @@ test('a test that reads a file as text is picked: a skill by its path, a plugin 
   expect(pick('skills/captain-memo/SKILL.md')).toContain('tests/unit/hook-bundle.test.ts');                 // join(ROOT, 'skills', 'captain-memo', 'SKILL.md')
   expect(pick('plugin/skills/doctor/SKILL.md')).toContain('tests/unit/cross-ai.test.ts');                   // a test names the folder or file
   expect(pick('CHANGELOG.md')).toContain('tests/unit/whats-new.test.ts');                                  // new URL('../../CHANGELOG.md')
+}, SLOW);
+
+test('a module only the worker entry imports picks its own tests and the worker smoke tests, not every test that starts a worker', () => {
+  const narrow = pick('src/worker/watcher.ts');
+  for (const t of [...WORKER_SMOKE, 'tests/integration/watcher.test.ts']) expect(narrow).toContain(t);
+  expect(narrow.length).toBeLessThan(20);
+  for (const t of WORKER_SMOKE) expect(existsSync(join(import.meta.dir, '../..', t))).toBe(true);
+  // Before a release, and when the entry itself changed, the chain goes through it.
+  const other = 'tests/integration/worker-auth.test.ts';
+  expect(relatedTests(['src/worker/watcher.ts'], { release: true })).toContain(other);
+  expect(pick('src/worker/index.ts')).toContain(other);
 }, SLOW);
 
 test('a changed test runs itself', () => {

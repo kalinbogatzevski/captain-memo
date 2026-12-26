@@ -9,6 +9,9 @@
 // specifiers, walked backwards through src/, tests/, scripts/ and plugin/ sources), or (2) it, or a file it imports, names a
 // changed file as text (tests/ only): the file's path ending 'parent/name', or for a changed non-code file also its name and
 // parent as separate strings, or a folder of it two levels deep or more ('plugin/skills'). (2) catches tests that read a file instead of importing it (skill text, docs, spawned scripts).
+// src/worker/index.ts imports nearly every worker module and most integration tests start it, so a chain stops there and the few
+// WORKER_SMOKE tests stand for it: they start a real worker. CI runs the whole suite after every push. The chain is followed
+// through it when that file itself changed, and with --release.
 // Prints ALL instead of a list when the change needs the whole suite: a build or test-setup file changed (package.json
 // only when more than its "version" line changed, so a release bump alone does not); with --release, also a
 // shared core file (src/shared/**, threaded-main.ts), where hand-picking missed the most. --run runs them;
@@ -23,6 +26,8 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'fixtures', '.git']);
 const SRC_EXT = /\.(ts|tsx|js|mjs|cjs)$/;
 const ALWAYS_ALL = [/^package\.json$/, /^bun\.lock$/, /^tsconfig[^/]*\.json$/, /^bunfig\.toml$/, /^tests\/preload\.ts$/];
 const RELEASE_ALL = [/^src\/shared\//, /^src\/worker\/threaded-main\.ts$/];
+const WORKER_ENTRY = 'src/worker/index.ts';
+export const WORKER_SMOKE = ['e2e', 'worker-ingest', 'worker-inject-context'].map((n) => `tests/integration/${n}.test.ts`);
 const isTest = (f: string): boolean => /\.test\.(ts|tsx|js)$/.test(f);
 
 function walk(dir: string, out: string[]): string[] {
@@ -61,8 +66,10 @@ export function relatedTests(changed: string[], opts: { release?: boolean; why?:
   const text = new Map(files.map((f) => [f, readFileSync(join(ROOT, f), 'utf-8')]));
   const importers = new Map<string, Set<string>>();
   const SPEC = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+  // A type-only import is gone at run time; the typecheck covers it.
+  const TYPE_ONLY = /^\s*(?:import|export)\s+type\s+[^'"]*?from\s+['"][^'"]+['"]/gm;
   for (const [f, t] of text) {
-    for (const m of t.matchAll(SPEC)) {
+    for (const m of t.replace(TYPE_ONLY, '').matchAll(SPEC)) {
       const to = resolveSpec(f, m[1]!, known);
       if (to) (importers.get(to) ?? importers.set(to, new Set()).get(to)!).add(f);
     }
@@ -89,6 +96,7 @@ export function relatedTests(changed: string[], opts: { release?: boolean; why?:
   while (queue.length) {
     const f = queue.pop()!;
     const visit = (g: string): void => { if (g !== f && !reached.has(g)) { reached.add(g); queue.push(g); via.set(g, f); } };
+    if (f === WORKER_ENTRY && !opts.release && !changedSet.has(f)) { WORKER_SMOKE.forEach(visit); continue; }
     for (const i of importers.get(f) ?? []) visit(i);
     for (const g of readers(f, changedSet.has(f))) visit(g);
   }

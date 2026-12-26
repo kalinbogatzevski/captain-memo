@@ -30,7 +30,9 @@ bun run typecheck              # tsc --noEmit
 bun src/cli/index.ts doctor    # health-check a local install
 ```
 
-Run `bun run typecheck` **and** `bun run test:related` before proposing a change. Both must be clean. Run the full
+Run `bun run typecheck` **and** `bun run test:related` before proposing a change. Both must be clean. A module that only the
+worker entry (`src/worker/index.ts`) imports gets its own tests plus a few that start a real worker: CI runs the whole suite
+after each push. Run the full
 `bun test` when the script prints ALL (a build or test-setup file changed) and before a release that touches shared core
 (`bun scripts/related-tests.ts --release` prints ALL then).
 
