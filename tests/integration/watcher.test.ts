@@ -1,7 +1,7 @@
 import { test, expect, beforeEach, afterEach } from 'bun:test';
 import { FileWatcher } from '../../src/worker/watcher.ts';
-import { writeFileSync, mkdtempSync, unlinkSync } from 'fs';
-import { join, basename } from 'path';
+import { writeFileSync, mkdtempSync, mkdirSync, rmSync, unlinkSync } from 'fs';
+import { basename, dirname, join } from 'path';
 import { tmpdir } from 'os';
 import { rmWorkDir } from '../support/worker-temp.ts';
 
@@ -107,3 +107,104 @@ test('FileWatcher — one pattern does not widen another directory', async () =>
 
   expect(events.map(e => basename(e.path)).sort()).toEqual(['SKILL.md', 'a.md']);
 });
+
+// A watched folder that is deleted, with or without being created again: Codex does it to every folder of
+// ~/.codex/skills/.system at each start. On Windows Bun's fs.watch then fires 'rename' for the deleted folder about
+// 2,500 times a second until that watcher is closed, with no error and no close event, and chokidar reads the
+// folder again for each one: a worker held two cores from 01:14 until its restart (2026-12-26, Bun 1.4.5).
+const onWindows = process.platform === 'win32';
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** Cores this process used over `ms`, the watcher's threads included. */
+async function coresOver(ms: number): Promise<number> {
+  const cpu = process.cpuUsage();
+  const t0 = performance.now();
+  await sleep(ms);
+  const used = process.cpuUsage(cpu);
+  return (used.user + used.system) / ((performance.now() - t0) * 1000);
+}
+
+function makeSkillDirs(names: string[]): string[] {
+  return names.map(n => {
+    const dir = join(workDir, n);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'SKILL.md'), 'v1');
+    return dir;
+  });
+}
+
+test.skipIf(!onWindows)('FileWatcher — a folder deleted and created again does not leave the process spinning', async () => {
+  const dirs = makeSkillDirs(['a', 'b', 'c']);
+  watcher = new FileWatcher({
+    paths: dirs.map(d => join(d, 'SKILL.md')),
+    debounceMs: 50,
+    onEvent: (type, path) => events.push({ type, path }),
+  });
+  await watcher.start();
+
+  for (const d of dirs) {
+    rmSync(d, { recursive: true, force: true });
+    mkdirSync(d);
+    writeFileSync(join(d, 'SKILL.md'), 'v2');
+  }
+  await sleep(2500);
+
+  expect(await coresOver(1500)).toBeLessThan(0.5);
+}, 15000);
+
+test.skipIf(!onWindows)('FileWatcher — a folder deleted for good does not leave the process spinning', async () => {
+  const dirs = makeSkillDirs(['a', 'b', 'c']);
+  watcher = new FileWatcher({
+    paths: dirs.map(d => join(d, 'SKILL.md')),
+    debounceMs: 50,
+    onEvent: (type, path) => events.push({ type, path }),
+  });
+  await watcher.start();
+
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  await sleep(2500);
+
+  expect(await coresOver(1500)).toBeLessThan(0.5);
+  expect(events.filter(e => e.type === 'unlink').map(e => basename(dirname(e.path))).sort()).toEqual(['a', 'b', 'c']);
+}, 15000);
+
+test.skipIf(!onWindows)('FileWatcher — a change in a folder that was deleted and created again is reported', async () => {
+  const [dir] = makeSkillDirs(['skill']);
+  watcher = new FileWatcher({
+    paths: [join(dir!, 'SKILL.md')],
+    debounceMs: 50,
+    onEvent: (type, path) => events.push({ type, path }),
+  });
+  await watcher.start();
+
+  rmSync(dir!, { recursive: true, force: true });
+  mkdirSync(dir!);
+  writeFileSync(join(dir!, 'SKILL.md'), 'v2');
+  await sleep(2500);
+  events.length = 0;
+  writeFileSync(join(dir!, 'SKILL.md'), 'v3, written after the folder came back');
+  await sleep(1000);
+
+  expect(events.map(e => `${e.type} ${basename(e.path)}`)).toEqual(['change SKILL.md']);
+}, 15000);
+
+test.skipIf(!onWindows)('FileWatcher — a folder that comes back later is watched again', async () => {
+  const [dir] = makeSkillDirs(['skill']);
+  watcher = new FileWatcher({
+    paths: [join(dir!, 'SKILL.md')],
+    debounceMs: 50,
+    onEvent: (type, path) => events.push({ type, path }),
+  });
+  await watcher.start();
+
+  rmSync(dir!, { recursive: true, force: true });
+  await sleep(2500);
+  events.length = 0;
+  mkdirSync(dir!);
+  writeFileSync(join(dir!, 'SKILL.md'), 'back');
+  await sleep(2500);
+  writeFileSync(join(dir!, 'SKILL.md'), 'back, then changed');
+  await sleep(1000);
+
+  expect(events.map(e => `${e.type} ${basename(e.path)}`)).toEqual(['add SKILL.md', 'change SKILL.md']);
+}, 15000);
