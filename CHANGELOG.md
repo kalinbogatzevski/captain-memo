@@ -8,6 +8,10 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.4] — 2026-12-27
+
+Fixes for Windows. No action is needed.
+
 ### Fixed
 - **Windows: the worker starts without VBScript.** Its Scheduled Task used a small VBScript file to start without a window. Microsoft is
   removing VBScript from Windows, and where it is missing the worker never started. The task now uses a JScript file instead. An
