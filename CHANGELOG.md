@@ -8,6 +8,14 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Windows: the worker starts without VBScript.** Its Scheduled Task used a small VBScript file to start without a window. Microsoft is
+  removing VBScript from Windows, and where it is missing the worker never started. The task now uses a JScript file instead. An
+  installed copy changes its own task once the new version has run well for 10 minutes: no restart, no administrator rights, nothing
+  to do. A task that runs elevated or was changed by hand is left as it is, and `captain-memo doctor` says what to run.
+- **Windows: the installer says when the worker did not start.** It reported success even when the worker had ended at once; now it
+  shows the task's result and exits with an error.
+
 ## [1.0.3] — 2026-12-26
 
 A fix for Windows, found and written by srvsrv on GitHub. No action is needed.

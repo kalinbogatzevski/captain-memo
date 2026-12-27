@@ -36,6 +36,7 @@ import { accountFigures, ageText, hostClaudeAccountEnv, pickableClaudeAccounts, 
 import { CODEX_TOOL_NAMES, codexApprovalState, codexConfigPath, codexHomeDir, geminiHooksToggleRejected } from '../cross-ai.ts';
 import { WINDOWS_SHIM_FIX, windowsCliShimPath, windowsShimState } from '../../shared/windows-shim.ts';
 import { WORKER_TOKEN_PATH, readWorkerToken, workerAuthHeaders, type TokenlessRow } from '../../shared/worker-auth.ts';
+import { readWorkerLauncher, windowsLauncherPath, type LauncherState } from '../../services/service-manager/windows-launcher.ts';
 import { defenderAddCommand, defenderTargets, defenderVerdict, readDefenderExclusions, type DefenderRead } from '../../shared/defender-exclusions.ts';
 
 // Lookup a single key from worker.env (CONFIG_DIR per platform, then the /etc
@@ -997,6 +998,29 @@ export function defenderRow(deps: { win?: boolean; envVar?: (k: string) => strin
   return defenderCheck((deps.read ?? readDefenderExclusions)(), defenderTargets({ dataDir, repoRoot: join(import.meta.dir, '../../..') }));
 }
 
+/** The `worker launcher` row: does the worker's Scheduled Task still need VBScript, which Microsoft is removing from Windows? */
+export function launcherCheck(state: LauncherState, launcherExists: boolean, launcher: string): Check | null {
+  const name = 'worker launcher';
+  const install = 'bun src\\cli\\index.ts install --yes   (from the captain-memo checkout, in a normal PowerShell)';
+  switch (state) {
+    case 'js': return launcherExists
+      ? { name, status: 'PASS', detail: 'the worker task starts without VBScript' }
+      : { name, status: 'FAIL', detail: `the worker task starts ${launcher}, which is missing: the worker will not start again`, remedy: install };
+    case 'vbs': return { name, status: 'WARN', detail: 'the worker task still needs VBScript, which Microsoft is removing from Windows; the worker changes this itself after 10 healthy minutes', remedy: `if this stays: ${install}` };
+    case 'vbs-kept': return { name, status: 'WARN', detail: 'the worker task still needs VBScript, which Microsoft is removing from Windows; it runs elevated, from another checkout or was changed by hand, so the worker leaves it alone', remedy: `to replace it with the standard task: ${install}` };
+    default: return null;   // no task, or one that is not ours to judge
+  }
+}
+
+async function checkWorkerLauncher(): Promise<void> {
+  if (!isWindows) return;
+  const launcher = windowsLauncherPath();
+  try {
+    const row = launcherCheck(await readWorkerLauncher(join(import.meta.dir, '../../..')), existsSync(launcher), launcher);
+    if (row) record(row);
+  } catch { /* no PowerShell: the worker rows speak for themselves */ }
+}
+
 function checkDefender(): void {
   const row = defenderRow();
   if (row) record(row);
@@ -1489,6 +1513,7 @@ export async function doctorCommand(_args: string[]): Promise<number> {
   checkCheckout();
   checkConfig();
   checkWindowsShim();
+  await checkWorkerLauncher();
   checkDefender();
   checkRemember();
   checkCodexApprovals();

@@ -39,7 +39,7 @@ import { workerAuthHeaders } from '../../shared/worker-auth.ts';
 // single-quote. Wrapping every interpolated path/value in single quotes keeps
 // paths-with-spaces intact without any shell word-splitting. We NEVER concatenate
 // raw values into the command — every dynamic value goes through this.
-function psSingleQuote(value: string): string {
+export function psSingleQuote(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
@@ -75,7 +75,7 @@ function isoDuration(totalSeconds: number): string {
 // token is double-quoted so a token containing spaces survives the round-trip
 // into the task's argument string. The whole thing is XML-escaped by the caller
 // before it lands in the document.
-function buildArgumentString(exec: string[]): string {
+export function buildArgumentString(exec: string[]): string {
   return exec
     .slice(1)
     .map((tok) => (/\s/.test(tok) ? `"${tok}"` : tok))
@@ -204,7 +204,7 @@ export function buildTaskXml(spec: ServiceSpec): string {
 const PS_PREFIX_ARGS = ['-NoProfile', '-NonInteractive', '-Command'] as const;
 
 // Try pwsh first, fall back to powershell. Result of whichever ran.
-async function runPowerShell(command: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+export async function runPowerShell(command: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   for (const shell of ['pwsh', 'powershell']) {
     try {
       const proc = Bun.spawn([shell, ...PS_PREFIX_ARGS, command], {

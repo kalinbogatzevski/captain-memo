@@ -28,6 +28,7 @@ import { backupWorkerEnv, restoreWorkerEnvBackup } from '../../shared/worker-env
 import { summarizerLogins, probeSummarizerLogins, type SummarizerLogins } from '../../shared/summarizer-login.ts';
 import { getServiceManager } from '../../services/service-manager/index.ts';
 import type { ServiceManager, ServiceSpec } from '../../services/service-manager/types.ts';
+import { installLauncher, waitForWorker, workerTaskExec } from '../../services/service-manager/windows-launcher.ts';
 import { windowsCliShimPath } from '../../shared/windows-shim.ts';
 import { applyDefenderExclusions, defenderAddCommand, defenderExplanation, defenderTargets, defenderVerdict, readDefenderExclusions, type DefenderRead } from '../../shared/defender-exclusions.ts';
 import { grantPluginToolPermissions } from './install-hooks.ts';
@@ -1401,16 +1402,18 @@ async function installWindows(args: string[], opts: InstallOptions): Promise<num
   }
 
   // ----- worker Scheduled Task + CLI shim (the shim is written even when the task will not register) -----
-  // Launch the (console-app) worker through wscript + a hidden VBS wrapper so the
+  // Launch the (console-app) worker through wscript + hidden-launch.js so the
   // Task Scheduler doesn't pop a console window on every start. wscript has no
   // console of its own and the wrapper WAITS on the bun child, so the task still
   // stays "Running" for the worker's lifetime (recovery lifecycle unchanged). The
   // reclaim kills the bun child by port; wscript then exits and the task goes Ready.
-  const hiddenLaunchVbs = join(INSTALL_DIR, 'scripts', 'hidden-launch.vbs');
-  const workerTaskFailure = await installWindowsServiceAndShim(getServiceManager(), {
+  let launcher = join(INSTALL_DIR, 'scripts', 'hidden-launch.js');
+  try { launcher = installLauncher(INSTALL_DIR); }
+  catch (e) { warn(`could not copy the launcher (${e instanceof Error ? e.message : String(e)}); the task uses ${launcher}`); }
+  let workerTaskFailure = await installWindowsServiceAndShim(getServiceManager(), {
     name: 'captain-memo-worker',
     description: 'Captain Memo worker',
-    exec: ['wscript.exe', '//nologo', '//B', hiddenLaunchVbs, bunPath, 'src/worker/index.ts'],
+    exec: workerTaskExec(launcher, bunPath),
     workingDir: INSTALL_DIR,
     envFile: WORKER_ENV_PATH,
     autostart: true,
@@ -1426,14 +1429,23 @@ async function installWindows(args: string[], opts: InstallOptions): Promise<num
 
   // ----- health probe -----
   header('Health probe');
-  try {
-    const res = await fetch(`${workerBaseUrl(port)}/health`, { signal: AbortSignal.timeout(5_000) });   // an orphaned listener would otherwise hang the installer
-    const body = await res.text();
-    if (res.ok && body.includes('"healthy":true')) ok(`worker is responding on ${workerBaseUrl(port)}`);
-    else warn(`worker responded but not yet healthy (HTTP ${res.status}) — initial indexing on a large corpus can take minutes`);
-  } catch {
-    warn(`worker not yet responding on ${workerBaseUrl(port)} (initial indexing can take minutes — check ${join(LOGS_DIR, 'worker.log')})`);
-  }
+  if (!workerTaskFailure) {
+    const w = await waitForWorker({
+      probe: async () => {
+        try {
+          const res = await fetch(`${workerBaseUrl(port)}/health`, { signal: AbortSignal.timeout(5_000) });   // an orphaned listener would otherwise hang the installer
+          return res.ok && (await res.text()).includes('"healthy":true') ? 'healthy' : 'starting';
+        } catch { return 'down'; }
+      },
+    });
+    if (w.kind === 'healthy') ok(`worker is responding on ${workerBaseUrl(port)}`);
+    else if (w.kind === 'starting') warn('worker responded but is not healthy yet: initial indexing on a large corpus can take minutes');
+    else if (w.kind === 'no-answer') warn(`worker not yet responding on ${workerBaseUrl(port)} (initial indexing can take minutes — check ${join(LOGS_DIR, 'worker.log')})`);
+    else {
+      workerTaskFailure = `the worker did not start: its task ended with result ${w.result}. Its log, if it got that far: ${join(LOGS_DIR, 'worker.log')}`;
+      warn(workerTaskFailure);
+    }
+  } else info('skipped: the worker service step failed (details at the end)');
 
   header('Wiring other AI tools (shared memory)');
   wireCrossAi(opts);

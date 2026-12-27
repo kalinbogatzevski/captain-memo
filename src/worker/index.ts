@@ -4777,6 +4777,12 @@ export async function runWorkerCli(): Promise<void> {
       console.log = tee(console.log.bind(console)) as typeof console.log;
       console.error = tee(console.error.bind(console)) as typeof console.error;
     } catch { /* logging is best-effort; never block startup */ }
+    // An update does not touch the Scheduled Task: a task that still starts us through VBScript is moved over here.
+    const { scheduleLauncherSwitch } = await import('../services/service-manager/windows-launcher.ts');
+    const health = `http://127.0.0.1:${Number(process.env.CAPTAIN_MEMO_WORKER_PORT ?? DEFAULT_WORKER_PORT)}/health`;
+    scheduleLauncherSwitch(join(import.meta.dir, '../..'), async () => {
+      try { return ((await (await fetch(health, { signal: AbortSignal.timeout(5_000) })).json()) as { healthy?: boolean }).healthy === true; } catch { return false; }
+    });
   }
 
   const { mkdirSync } = await import('fs');

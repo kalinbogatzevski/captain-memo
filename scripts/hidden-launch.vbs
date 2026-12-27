@@ -1,4 +1,5 @@
 ' scripts/hidden-launch.vbs — run a command with NO console window.
+' REPLACED by hidden-launch.js (Windows is dropping VBScript). Kept for tasks registered before that; no new task uses it.
 '
 ' Windows Scheduled Tasks launch their Exec action with an interactive token, so a
 ' console app (bun.exe) pops a console window each time the task starts. There is no
