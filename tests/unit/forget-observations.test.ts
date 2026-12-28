@@ -68,6 +68,6 @@ test('forgetWindow: only queued turns that still hold text, in the window; a bat
     expect(q.forgetWindow(now - 3600, now, true)).toBe(1);
     expect(q.allGone([inWin])).toBe(true);                     // processBatch drops that summary
     expect(q.allGone([before])).toBe(false);
-    expect(q.doneCount()).toBe(1);                             // a done row is a stub already; it stays
+    expect(q.doneCount()).toBe(1);                             // a finished turn keeps only its key; it stays
   } finally { q.close(); rmSync(dir, { recursive: true, force: true }); }
 });

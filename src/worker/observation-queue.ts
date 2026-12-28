@@ -36,22 +36,41 @@ export interface ObservationQueueRow {
   created_at_epoch: number;
 }
 
-/** What a finished row keeps of its payload: the dedupe key (dedupePending) and nothing else. A done row's payload is read by
- *  nothing else in production (takeBatch reads pending rows; pruneDone, doneCount and the
- *  maintenance CLI read status and epochs; backups leave queue.db out), and a whole tool input and result in each one made the
- *  queue the dev store's third-largest file (133,789 done rows, 440 MB, 2026-12-05). json_object keeps a missing field as null,
- *  so the key reads exactly as before. MEASURED on a copy of the dev queue (2026-12-05, 143,003 done rows, 438 MB, box loaded by
- *  a parallel copy job): markDone of 20 rows 1.45 / 14.1 / 58.6 ms p50/p95/max before, 1.74 / 86.4 / 148 ms with the stub (it frees
- *  the payloads' overflow pages); one call per summarised batch, each behind an LLM call of seconds, so far under the writer's
- *  25%. stubDonePayloads: 141,003 rows in 27.6 s (offline, worker stopped), then 0 rows in 2.0 s; VACUUM after it 3.7 s,
- *  438 MB -> 32 MB, integrity ok. dedupePending's dry run gave the same counts before, during and after. */
-export const DONE_PAYLOAD_STUB =
-  "json_object('session_id', json_extract(payload, '$.session_id'), 'prompt_number', json_extract(payload, '$.prompt_number'))";
+/** Turns already summarised: the dedupe key (dedupePending) and when. A finished row leaves observation_queue for one row here.
+ *  It used to stay as status 'done' with its payload trimmed in place; the freed bytes stayed inside its page, where new rows
+ *  (always appended) never went: 375,540 done rows held 912 MB of nothing in a 1.06 GB queue.db (28 Dec 2026).
+ *  A deleted row gives its page back to the next ones. 'done' rows from before this are still read and pruned;
+ *  `captain-memo vacuum` moves them over (moveDoneRows).
+ *  MEASURED on a copy of a real queue (28 Dec 2026, 376k done rows, nice 10, load ~5), before -> after: markDone of 20 rows p50/p95/max
+ *  0.49 / 13.8 / 120 -> 0.41 / 0.93 / 91 ms; 10,000 more finished rows grew the file by 38 MB -> 0; dedupe dry run 10.5 -> 10.6 ms.
+ *  moveDoneRows (offline) 12.0 s: 376,265 rows -> 6,158 turns; the file after VACUUM 91 MB -> 2.9 MB, integrity ok. */
+const DONE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS observation_done (
+  session_id TEXT NOT NULL,
+  prompt_number INTEGER NOT NULL,
+  done_at_epoch INTEGER NOT NULL,
+  PRIMARY KEY (session_id, prompt_number)
+) WITHOUT ROWID;
+`;
 
-/** Stub every done row still carrying a full payload (rows finished before markDone stubbed them). For `captain-memo vacuum`,
- *  with the worker stopped, just before the VACUUM that hands the space back. Returns the rows rewritten. */
-export function stubDonePayloads(db: Database): number {
-  return Number(db.query(`UPDATE observation_queue SET payload = ${DONE_PAYLOAD_STUB} WHERE status = 'done' AND payload <> ${DONE_PAYLOAD_STUB}`).run().changes ?? 0);
+/** Record the turns of the rows matching `where` (first bound value: the time, NULL = each row's own) and delete the rows. A
+ *  payload without a prompt number has no key to keep. Call it inside a transaction. */
+function finishRows(db: Database, where: string, at: number | null, ids: number[] = []): number {
+  const pn = "json_extract(payload, '$.prompt_number')", sid = "json_extract(payload, '$.session_id')";
+  db.query(
+    `INSERT INTO observation_done (session_id, prompt_number, done_at_epoch)
+       SELECT ${sid}, ${pn}, MAX(COALESCE(?, processed_at_epoch, created_at_epoch)) FROM observation_queue
+       WHERE ${where} AND ${sid} IS NOT NULL AND ${pn} IS NOT NULL GROUP BY 1, 2
+     ON CONFLICT DO UPDATE SET done_at_epoch = MAX(done_at_epoch, excluded.done_at_epoch)`,
+  ).run(at, ...ids);
+  return Number(db.query(`DELETE FROM observation_queue WHERE ${where}`).run(...ids).changes ?? 0);
+}
+
+/** Move every 'done' row an older version left in the queue to observation_done. For `captain-memo vacuum`, with the worker
+ *  stopped, just before the VACUUM that hands the space back. Returns the rows moved. */
+export function moveDoneRows(db: Database): number {
+  db.exec(DONE_SCHEMA);
+  return db.transaction(() => finishRows(db, "status = 'done'", null))();
 }
 
 export class ObservationQueue {
@@ -64,6 +83,7 @@ export class ObservationQueue {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA synchronous = NORMAL;');   // see observations-store.ts
     this.db.exec(SCHEMA);
+    this.db.exec(DONE_SCHEMA);
     applyMigrations(this.db, OBSERVATION_QUEUE_MIGRATIONS);
     // Startup recovery: rows stuck in 'processing' from a worker crash should
     // be retried, not abandoned. Without this, the queue.processing counter
@@ -158,7 +178,8 @@ export class ObservationQueue {
 
     const ofDone = this.db.query(
       `SELECT id FROM observation_queue WHERE status = 'pending' AND ${captured} AND ${key} IN
-         (SELECT ${key} FROM observation_queue WHERE status = 'done')`,
+         (SELECT ${key} FROM observation_queue WHERE status = 'done'
+          UNION ALL SELECT session_id || '|' || prompt_number FROM observation_done)`,
     ).all() as Array<{ id: number }>;
 
     const dupPending = this.db.query(
@@ -186,41 +207,43 @@ export class ObservationQueue {
     };
   }
 
-  /** How many finished rows are being retained. */
+  /** How many finished turns are being retained (plus the 'done' rows of an older version). */
   doneCount(): number {
-    return (this.db.query("SELECT COUNT(*) AS n FROM observation_queue WHERE status = 'done'")
+    return (this.db.query("SELECT (SELECT COUNT(*) FROM observation_done) + (SELECT COUNT(*) FROM observation_queue WHERE status = 'done') AS n")
       .get() as { n: number }).n;
   }
 
-  /** Test seam: backdate a row's completion so retention can be exercised deterministically. */
-  _setProcessedAt(id: number, epochSeconds: number): void {
-    // created_at follows it back when needed: pruneDone relies on processed >= created, as markDone guarantees.
-    this.db.query('UPDATE observation_queue SET processed_at_epoch = ?1, created_at_epoch = MIN(created_at_epoch, ?1) WHERE id = ?2')
-      .run(epochSeconds, id);
+  /** Test seam: backdate a turn's completion so retention can be exercised deterministically. */
+  _setDoneAt(sessionId: string, promptNumber: number, epochSeconds: number): void {
+    this.db.query('UPDATE observation_done SET done_at_epoch = ? WHERE session_id = ? AND prompt_number = ?').run(epochSeconds, sessionId, promptNumber);
   }
 
-  /** Drop finished rows completed before `olderThanEpoch`. Returns how many went.
+  /** Forget the finished turns completed before `olderThanEpoch` (and an older version's 'done' rows). Returns how many went;
+   *  `dryRun` only counts them.
    *
-   *  Nothing deleted from this table, ever — markDone only flips a status — so it grew without bound on
-   *  every install. One live captain reached 235,899 rows in a 610.9 MB queue.db, all of it work already
-   *  done and long since written into observations.db.
-   *
-   *  ONLY `done` rows are eligible. pending/processing/failed are live or actionable state: a failed row
+   *  ONLY finished work is eligible. pending/processing/failed are live or actionable state: a failed row
    *  is a thing an operator may still want to see, and deleting a processing row would pull work out from
    *  under the worker mid-flight.
    *
-   *  The trade to know about: dedupePending reads done rows to recognise "this turn was already
+   *  The trade to know about: dedupePending reads finished turns to recognise "this turn was already
    *  summarised", so a shorter window makes that repair blind to older work. It still catches
    *  duplicate-of-pending either way, and the amplification that made the repair necessary is fixed —
    *  but this is why the default window is generous rather than a day or two. */
-  pruneDone(olderThanEpoch: number): number {
-    // `created_at_epoch < ?1` is implied (markDone stamps processed_at at completion, so processed >= created) and
+  pruneDone(olderThanEpoch: number, dryRun = false): number {
+    // `created_at_epoch < ?1` is implied (processed_at was stamped at completion, so processed >= created) and
     // lets idx_obsq_status(status, created_at_epoch) range-scan only the eligible rows. Without it every done row's
     // fat payload was read to test processed_at: 1.3 s on the writer every hour even when nothing was due (118k rows).
-    const r = this.db
-      .query("DELETE FROM observation_queue WHERE status = 'done' AND created_at_epoch < ?1 AND processed_at_epoch < ?1")
-      .run(olderThanEpoch);
-    return Number(r.changes ?? 0);
+    const eligible = [
+      "observation_queue WHERE status = 'done' AND created_at_epoch < ?1 AND processed_at_epoch < ?1",
+      'observation_done WHERE done_at_epoch < ?1',
+    ];
+    let n = 0;
+    for (const from of eligible) {
+      n += dryRun
+        ? (this.db.query(`SELECT COUNT(*) AS n FROM ${from}`).get(olderThanEpoch) as { n: number }).n
+        : Number(this.db.query(`DELETE FROM ${from}`).run(olderThanEpoch).changes ?? 0);
+    }
+    return n;
   }
 
   /** Return freed pages to the filesystem. SQLite does NOT shrink a file on DELETE — the pages go on the
@@ -237,7 +260,7 @@ export class ObservationQueue {
   }
 
   /** FORGET: the queued turns whose EVENT time is in [since, until] and that still hold their text (pending, processing,
-   *  failed; a done row's payload is already the stub). created_at_epoch (enqueue time) is never before the event, so it bounds
+   *  failed; a finished turn keeps only its key). created_at_epoch (enqueue time) is never before the event, so it bounds
    *  the scan through idx_obsq_status. MEASURED on a copy of a real queue (184,679 rows): a day's window 0.37 s, worst case. */
   forgetWindow(sinceEpoch: number, untilEpoch: number, apply: boolean): number {
     const where = "status IN ('pending','processing','failed') AND created_at_epoch >= ?1 AND json_extract(payload, '$.ts_epoch') BETWEEN ?1 AND ?2";
@@ -251,17 +274,10 @@ export class ObservationQueue {
     return !this.db.query(`SELECT 1 FROM observation_queue WHERE id IN (${ids.map(() => '?').join(',')}) LIMIT 1`).get(...ids);
   }
 
+  /** The rows are summarised: they leave the queue, their turns go to observation_done. */
   markDone(ids: number[]): void {
     if (ids.length === 0) return;
-    const placeholders = ids.map(() => '?').join(',');
-    const now = Math.floor(Date.now() / 1000);
-    this.db
-      .query(
-        `UPDATE observation_queue
-         SET status = 'done', processed_at_epoch = ?, payload = ${DONE_PAYLOAD_STUB}
-         WHERE id IN (${placeholders})`
-      )
-      .run(now, ...ids);
+    this.db.transaction(() => finishRows(this.db, `id IN (${ids.map(() => '?').join(',')})`, Math.floor(Date.now() / 1000), ids))();
   }
 
   /**

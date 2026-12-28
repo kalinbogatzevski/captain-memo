@@ -120,7 +120,7 @@ test('1. auth-shaped permanent → provider demoted, batch REQUEUED, next provid
   expect(r.observations_created).toBe(1);
   // Requeued, not retried: the row reached 'done' without ever burning a retry, because a failure
   // to REACH a provider is not a verdict about the data.
-  expect(queueRows()).toEqual([{ status: 'done', retries: 0 }]);
+  expect(queueRows()).toEqual([]);   // summarised: the row has left the queue
 
   const stats = await (await fetch(`http://localhost:${port}/stats`)).json() as
     { summarizer: { provider: string; enabled: boolean; demoted: Array<{ provider: string; reason: string; at_epoch: number }>; last_error: string | null } };
@@ -252,7 +252,7 @@ test('6. a failover does not inherit the dead provider\'s overload backoff', asy
   expect(stats.summarizer.cooldown_until_epoch).toBe(0);
   // Both groups survive: neither failure was a verdict about the data.
   expect(r.observations_created).toBe(2);
-  expect(queueRows().every(row => row.status === 'done')).toBe(true);
+  expect(queueRows()).toEqual([]);
 });
 
 test('5. a NON-auth permanent (400) does not demote — only a run of DEMOTE_AFTER_PERMANENT_BATCHES does', async () => {
@@ -282,7 +282,7 @@ test('5. a NON-auth permanent (400) does not demote — only a run of DEMOTE_AFT
   const r3 = await flush(port, 's3');
   expect(rebuilds).toBe(1);
   expect(r3.observations_created).toBe(1);
-  expect(queueRows().filter(row => row.status === 'done').length).toBe(1);
+  expect(queueRows()).toHaveLength(2);   // the two dead letters; the summarised row has left the queue
 });
 
 // ---------------------------------------------------------------------------
@@ -336,7 +336,7 @@ test('6. chain exhausted at RUNTIME → the re-probe restores a repaired provide
   // The row the outage dead-lettered is back in the queue and summarizes.
   const r = await flush(port, 's1');
   expect(r.observations_created).toBe(1);
-  expect(queueRows()).toEqual([{ status: 'done', retries: 0 }]);
+  expect(queueRows()).toEqual([]);   // summarised: the row has left the queue
 });
 
 test('7. a re-probe that finds nothing usable is quiet and leaves the summarizer off', async () => {

@@ -1377,12 +1377,12 @@ export async function startWorker(opts: WorkerOptions): Promise<WorkerHandle> {
   }
 
   // QUEUE RETENTION — keeps the database bounded without anyone remembering to run anything.
-  // observation_queue never deleted a row (markDone only flips a status), so it grew forever: one live
+  // The queue once never forgot a finished row, so it grew forever: one live
   // captain reached 235,899 rows in a 610.9 MB queue.db, every byte of it work already finished and
   // written into observations.db. Hourly, drop finished rows past the window and — when enough went to
   // be worth the rewrite — reclaim the pages, because SQLite does not shrink a file on DELETE.
   //
-  // The window is deliberately generous: dedupePending reads done rows to recognise a turn that was
+  // The window is deliberately generous: dedupePending reads finished turns to recognise one that was
   // already summarised, so a short window would blind that repair. Tunable via
   // CAPTAIN_MEMO_QUEUE_RETENTION_DAYS; 0 disables retention entirely.
   let retentionTimer: ReturnType<typeof setInterval> | null = null;

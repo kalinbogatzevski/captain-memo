@@ -8,6 +8,12 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- `queue.db` no longer grows with every finished tool event. A finished row now leaves the queue and only its turn is remembered
+  (session, prompt number, time), so its space is reused. Before, the row stayed with its text trimmed and the freed bytes could
+  not be reused: on one busy captain 0.9 GB of a 1.06 GB file. The space already lost comes back with `captain-memo vacuum`, which
+  stops the worker while it runs.
+
 ## [1.0.4] — 2026-12-27
 
 Fixes for Windows. No action is needed.

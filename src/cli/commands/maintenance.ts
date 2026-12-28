@@ -69,11 +69,7 @@ export async function maintenanceCommand(args: string[]): Promise<number> {
           }
         }
       } else {
-        // Count without deleting — same predicate the prune uses.
-        const n = (queue as unknown as { db: Database }).db
-          .query("SELECT COUNT(*) AS n FROM observation_queue WHERE status = 'done' AND processed_at_epoch < ?")
-          .get(cutoff) as { n: number };
-        console.log(`  queue: would remove ${n.n.toLocaleString()} finished row(s) older than ${retentionDays}d (of ${doneTotal.toLocaleString()} finished)`);
+        console.log(`  queue: would remove ${queue.pruneDone(cutoff, true).toLocaleString()} finished row(s) older than ${retentionDays}d (of ${doneTotal.toLocaleString()} finished)`);
       }
     } finally { queue.close(); }
   }

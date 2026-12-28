@@ -3,15 +3,15 @@ import { mkdtempSync, rmSync, statSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { Database } from 'bun:sqlite';
-import { ObservationQueue } from '../../src/worker/observation-queue.ts';
+import { ObservationQueue, moveDoneRows } from '../../src/worker/observation-queue.ts';
 import type { RawObservationEvent } from '../../src/shared/types.ts';
 import { BOOT_SLACK_MS } from '../support/worker-boot.ts';
 
-// observation_queue never deleted anything — markDone only flips status. One live install reached
+// observation_queue once never deleted anything — markDone only flipped a status. One live install reached
 // 235,899 done rows in a 610.9 MB queue.db, all of it work already finished and written to
 // observations.db. It grows forever on every install.
 //
-// The one thing that reads done rows is dedupePending, which uses them to recognise "this turn was
+// The one thing that reads finished turns is dedupePending, which uses them to recognise "this turn was
 // already summarised". So retention is a real trade, not free: prune too eagerly and the repair tool
 // goes blind. The window is generous by default and configurable, and the repair still catches
 // duplicate-of-pending regardless.
@@ -33,9 +33,11 @@ test('prunes done rows older than the window, keeps recent ones', () => {
   const recent = queue.enqueue(ev('s1', 2));
   queue.takeBatch(10);
   queue.markDone([old, recent]);
-  queue._setProcessedAt(old, now - 30 * DAY);      // finished a month ago
-  queue._setProcessedAt(recent, now - 1 * DAY);    // finished yesterday
+  queue._setDoneAt('s1', 1, now - 30 * DAY);      // finished a month ago
+  queue._setDoneAt('s1', 2, now - 1 * DAY);    // finished yesterday
 
+  expect(queue.pruneDone(now - 14 * DAY, true)).toBe(1);   // a dry run counts and removes nothing
+  expect(queue.doneCount()).toBe(2);
   const removed = queue.pruneDone(now - 14 * DAY);
   expect(removed).toBe(1);
   expect(queue.doneCount()).toBe(1);
@@ -65,7 +67,7 @@ test('reclaims disk — a DELETE alone leaves the file just as large', () => {
   // past the 30s test timeout on I/O alone — a slow disk, not a broken reclaim.
   for (let i = 0; i < 600; i++) ids.push(queue.enqueue(ev('s' + i, 1)));
   queue.takeBatch(5000); queue.markDone(ids);
-  for (const id of ids) queue._setProcessedAt(id, now - 30 * DAY);
+  for (let i = 0; i < 600; i++) queue._setDoneAt('s' + i, 1, now - 30 * DAY);
   const before = statSync(path).size;
 
   queue.pruneDone(now - 14 * DAY);
@@ -93,3 +95,43 @@ test('reclaim reports a checkpoint another connection blocked, instead of claimi
   queue.close();
   rmSync(dir, { recursive: true, force: true });
 }, 30_000 + BOOT_SLACK_MS);
+
+test('finished work gives its pages back to new work: the file does not grow with every turn', () => {
+  const { queue, dir, path } = q();
+  const pages = () => { const db = new Database(path, { readonly: true }); const n = (db.query('PRAGMA page_count').get() as { page_count: number }).page_count; db.close(); return n; };
+  const round = (r: number) => {
+    for (let i = 0; i < 100; i++) queue.enqueue(ev('s', r * 100 + i));
+    queue.markDone(queue.takeBatch(100).map((x) => x.id));
+  };
+  round(0);
+  const first = pages();
+  for (let r = 1; r <= 10; r++) round(r);
+  expect(queue.doneCount()).toBe(1100);            // every turn is still known
+  expect(pages()).toBeLessThan(first * 2);         // trimmed in place, the rows alone took ~10x
+  queue.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an older version's done rows: read by dedupe, pruned by age, moved over by vacuum", () => {
+  const { queue, dir, path } = q();
+  const now = Math.floor(Date.now() / 1000);
+  for (const [p, age] of [[1, 30], [2, 1], [2, 0]] as const) {
+    const id = queue.enqueue(ev('s1', p));
+    const db = new Database(path);
+    db.query("UPDATE observation_queue SET status = 'done', processed_at_epoch = ?1, created_at_epoch = ?1, payload = json_object('session_id', 's1', 'prompt_number', ?2) WHERE id = ?3").run(now - age * DAY, p, id);
+    db.close();
+  }
+  queue.enqueue({ ...ev('s1', 2), source: 'capture:codex' });
+  expect(queue.dedupePending().duplicate_of_done).toBe(1);
+  expect(queue.pruneDone(now - 14 * DAY)).toBe(1);
+  const db = new Database(path);
+  expect(moveDoneRows(db)).toBe(2);                // two rows of one turn
+  expect(moveDoneRows(db)).toBe(0);
+  expect(db.query('SELECT session_id, prompt_number, done_at_epoch FROM observation_done').all()).toEqual([{ session_id: 's1', prompt_number: 2, done_at_epoch: now }]);
+  db.close();
+  expect(queue.pendingCount()).toBe(1);
+  expect(queue.dedupePending({ apply: true }).duplicate_of_done).toBe(1);
+  expect(queue.pendingCount()).toBe(0);
+  queue.close();
+  rmSync(dir, { recursive: true, force: true });
+});

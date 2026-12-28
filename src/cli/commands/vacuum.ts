@@ -5,7 +5,7 @@ import { workerHealth } from '../client.ts';
 import { fmtBytes } from '../../shared/format.ts';
 import { VectorStore, VEC_CHUNK_SIZE, VECTOR_JOURNAL_SIZE_LIMIT, setIncrementalAutoVacuum } from '../../worker/vector-store.ts';
 import { DATA_DIR, DEFAULT_WORKER_PORT, META_DB_PATH, QUEUE_DB_PATH, VECTOR_DB_DIR } from '../../shared/paths.ts';
-import { stubDonePayloads } from '../../worker/observation-queue.ts';
+import { moveDoneRows } from '../../worker/observation-queue.ts';
 import { isWindows } from '../../shared/platform.ts';
 import { getServiceManager } from '../../services/service-manager/index.ts';
 import { acquireVacuumLock, releaseVacuumLock } from '../../shared/vacuum-lock.ts';
@@ -201,8 +201,8 @@ async function vacuumLocked(args: string[]): Promise<number> {
           }
         }
         if (t.path === QUEUE_DB_PATH) {
-          const n = stubDonePayloads(db);
-          if (n > 0) console.log(`  queue: ${n.toLocaleString()} finished rows trimmed to their dedupe key`);
+          const n = moveDoneRows(db);
+          if (n > 0) console.log(`  queue: ${n.toLocaleString()} finished rows moved out of the queue`);
         }
         if (room) db.exec('VACUUM;');
         // And checkpoint AFTER. VACUUM rewrites the entire database, and in WAL mode that rewrite
