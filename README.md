@@ -871,6 +871,10 @@ Apache 2.0-licensed. Run it locally, point it at any LLM you have, and tell it n
 
 Issues + PRs welcome.
 
+## Thanks
+
+To [Daniel Strezov](https://github.com/danstrezov) and [ilko samodivkin](https://github.com/samkilbosa), for the ideas, bug reports, testing and fixes that make Captain Memo better.
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
