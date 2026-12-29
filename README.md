@@ -875,7 +875,7 @@ Issues + PRs welcome.
 
 To [Daniel Strezov](https://github.com/danstrezov) and [ilko samodivkin](https://github.com/samkilbosa), for the ideas, bug reports, testing and fixes that make Captain Memo better.
 
-Captain Memo is named after a real captain: [Stefan Varadinov](https://github.com/srvsrv), who also tests it, reports its bugs and fixes them.
+Captain Memo is named after a real captain: [Stefan Varadinov](https://github.com/srvsrv), who also tests it, fixes its bugs and builds new features for it.
 
 ## License
 
