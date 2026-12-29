@@ -15460,7 +15460,7 @@ function loadWorkerEnv(onlyKey) {
 // package.json
 var package_default = {
   name: "captain-memo",
-  version: "1.0.4",
+  version: "1.0.5",
   description: "Cross-AI local memory layer for Claude Code, Codex, Gemini CLI, Antigravity, goose, Cursor, opencode, Kimi CLI and more: hybrid search, six summarizer providers, hosted or local embedder.",
   type: "module",
   private: true,

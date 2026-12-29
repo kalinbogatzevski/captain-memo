@@ -8,6 +8,10 @@ All notable changes to captain-memo are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.5] — 2026-12-29
+
+A fix for disk use. No action is needed.
+
 ### Fixed
 - `queue.db` no longer grows with every finished tool event. A finished row now leaves the queue and only its turn is remembered
   (session, prompt number, time), so its space is reused. Before, the row stayed with its text trimmed and the freed bytes could
